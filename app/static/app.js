@@ -344,7 +344,7 @@ function renderBookRows() {
   return state.books.map((item) => {
     const checked = state.selected.has(item.guid) ? "checked" : "";
     const cover = item.cover_proxy
-      ? `<img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" />`
+      ? `<span class="cover-wrap"><img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" /><img class="cover-preview" src="${escapeHtml(item.cover_proxy)}" alt="" /></span>`
       : `<div class="cover placeholder">Buch</div>`;
     const dateLabel = state.sort === "published"
       ? (item.publishdate ? formatWhen(item.publishdate) : (item.year || formatWhen(item.pubdate)))
@@ -397,9 +397,40 @@ function bindBookEvents() {
         const placeholder = document.createElement("div");
         placeholder.className = "cover placeholder";
         placeholder.textContent = "Buch";
-        cover.replaceWith(placeholder);
+        const wrap = cover.closest(".cover-wrap");
+        (wrap || cover).replaceWith(placeholder);
       });
+      bindCoverPreview(cover.closest(".cover-wrap"));
     }
+  });
+}
+
+function bindCoverPreview(wrap) {
+  if (!wrap) return;
+  const preview = wrap.querySelector(".cover-preview");
+  if (!preview) return;
+  const place = () => {
+    const rect = wrap.getBoundingClientRect();
+    const width = preview.offsetWidth || 180;
+    const height = preview.offsetHeight || 260;
+    let left = rect.right + 10;
+    let top = rect.top + rect.height / 2 - height / 2;
+    if (left + width > window.innerWidth - 12) left = rect.left - width - 10;
+    if (left < 12) left = 12;
+    if (top < 12) top = 12;
+    if (top + height > window.innerHeight - 12) top = window.innerHeight - height - 12;
+    preview.style.left = `${Math.round(left)}px`;
+    preview.style.top = `${Math.round(top)}px`;
+  };
+  wrap.addEventListener("mouseenter", () => {
+    wrap.classList.add("enlarged");
+    place();
+  });
+  wrap.addEventListener("mouseleave", () => {
+    wrap.classList.remove("enlarged");
+  });
+  preview.addEventListener("load", () => {
+    if (wrap.classList.contains("enlarged")) place();
   });
 }
 
