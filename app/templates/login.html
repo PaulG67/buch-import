@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Anmelden · Buch-Download</title>
+  <link rel="icon" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/styles.css?v={{ version }}" />
+</head>
+<body>
+  <div class="wrap narrow">
+    <header>
+      <img src="/static/icon.svg" alt="" width="48" height="48" />
+      <div>
+        <h1>Buch-Download</h1>
+        <p>Anmelden</p>
+      </div>
+    </header>
+    {% if error %}
+    <div class="flash" role="alert">{{ error }}</div>
+    {% endif %}
+    <section class="card">
+      {% if oidc_enabled %}
+      <p><a class="btn primary login-oidc" href="/oidc/start">Mit Pocket ID anmelden</a></p>
+      <p class="hint">Oder mit Benutzername und Passwort, falls das für dein Konto erlaubt ist.</p>
+      {% endif %}
+      <form method="post" action="/login">
+        <input type="hidden" name="next" value="{{ next_url }}" />
+        <label>Benutzername
+          <input name="username" autocomplete="username" required />
+        </label>
+        <label>Passwort
+          <input name="password" type="password" autocomplete="current-password" required />
+        </label>
+        <div class="actions" style="margin-top:.9rem">
+          <button type="submit" class="primary">Anmelden</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</body>
+</html>

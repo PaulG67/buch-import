@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>buch-download</Name>
+  <Repository>ghcr.io/paulg67/buch-download:latest</Repository>
+  <Registry>https://github.com/users/PaulG67/packages/container/package/buch-download</Registry>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/PaulG67/buch-download/issues</Support>
+  <Project>https://github.com/PaulG67/buch-download</Project>
+  <Overview>Buecher vom Usenet-Indexer anzeigen, nach Sprache filtern, nach Autor, Titel oder ISBN suchen und NZB-Dateien an SABnzbd uebergeben. Treasure Maps ist voreingestellt, ein eigener Newznab-Indexer ist moeglich. Benutzerverwaltung mit Passwort und Pocket ID / OIDC.&#13;
+&#13;
+SETUP: bash &lt;(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-download/main/unraid/install-template.sh)&#13;
+Danach Docker - Container hinzufuegen - Template buch-download.&#13;
+WebUI: http://UNRAID-IP:8796&#13;
+Updates: Docker - buch-download - Force Update. Neue Felder nur mit Edit - Apply. Nicht ins Internet freigeben.</Overview>
+  <Category>MediaApp:Books Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:8796]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/PaulG67/buch-download/main/unraid/my-buch-download.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/PaulG67/buch-download/main/icon.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <CPUset/>
+  <DateInstalled></DateInstalled>
+  <DonateText></DonateText>
+  <DonateLink></DonateLink>
+  <Requires>Indexer-API-Key und SABnzbd. Angaben koennen in der Web-UI gesetzt werden.</Requires>
+  <Config Name="WebUI Port" Target="8796" Default="8796" Mode="tcp" Description="Web-Oberflaeche. Container-Port bleibt 8796, hier nur der Host-Port." Type="Port" Display="always" Required="true" Mask="false">8796</Config>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/buch-download" Mode="rw" Description="Einstellungen und Verlauf" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/buch-download</Config>
+  <Config Name="Indexer URL" Target="INDEXER_URL" Default="https://treasure-maps.com" Mode="" Description="Optional. Standard ist Treasure Maps. Eigene Angaben gehen auch in der Web-UI." Type="Variable" Display="advanced" Required="false" Mask="false">https://treasure-maps.com</Config>
+  <Config Name="Indexer API-Key" Target="INDEXER_API_KEY" Default="" Mode="" Description="Optional. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="SABnzbd URL" Target="SABNZBD_URL" Default="" Mode="" Description="Optional, z. B. http://192.168.1.10:8080. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="SABnzbd API-Key" Target="SABNZBD_API_KEY" Default="" Mode="" Description="Optional. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User-ID (Unraid nobody = 99)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group-ID (Unraid users = 100)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="TZ" Target="TZ" Default="Europe/Zurich" Mode="" Description="Zeitzone" Type="Variable" Display="advanced" Required="false" Mask="false">Europe/Zurich</Config>
+  <Config Name="PORT" Target="PORT" Default="8796" Mode="" Description="Interner Port, unveraendert lassen" Type="Variable" Display="advanced" Required="false" Mask="false">8796</Config>
+</Container>

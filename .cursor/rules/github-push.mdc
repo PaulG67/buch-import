@@ -1,0 +1,8 @@
+---
+description: Änderungen an Buch-Download immer nach GitHub pushen
+alwaysApply: true
+---
+
+# GitHub
+
+Nach fertigen Änderungen an diesem Projekt committen und direkt nach GitHub pushen, ohne extra nachzufragen.

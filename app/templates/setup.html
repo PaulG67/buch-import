@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Einrichten · Buch-Download</title>
+  <link rel="icon" href="/static/icon.svg" />
+  <link rel="stylesheet" href="/static/styles.css?v={{ version }}" />
+</head>
+<body>
+  <div class="wrap narrow">
+    <header>
+      <img src="/static/icon.svg" alt="" width="48" height="48" />
+      <div>
+        <h1>Buch-Download</h1>
+        <p>Ersten Administrator anlegen</p>
+      </div>
+    </header>
+    {% if error %}
+    <div class="flash" role="alert">{{ error }}</div>
+    {% endif %}
+    <section class="card">
+      <p class="hint">Dieser Zugang verwaltet Benutzer, Pocket ID und die Verbindung zu Indexer und SABnzbd.</p>
+      <form method="post" action="/setup">
+        <label>Benutzername
+          <input name="username" autocomplete="username" required />
+        </label>
+        <label>Anzeigename
+          <input name="display_name" autocomplete="name" />
+        </label>
+        <label>Passwort
+          <input name="password" type="password" autocomplete="new-password" minlength="8" required />
+        </label>
+        <div class="actions" style="margin-top:.9rem">
+          <button type="submit" class="primary">Administrator anlegen</button>
+        </div>
+      </form>
+    </section>
+  </div>
+</body>
+</html>

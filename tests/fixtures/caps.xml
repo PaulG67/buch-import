@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<caps>
+  <server title="Treasure Maps"/>
+  <limits max="100" default="50"/>
+  <searching>
+    <search available="yes" supportedParams="q"/>
+    <book-search available="yes" supportedParams="q,author,publisher,isbn,isbn_13"/>
+  </searching>
+  <categories>
+    <category id="7000" name="Books">
+      <subcat id="7010" name="Mags"/>
+      <subcat id="7020" name="Ebook"/>
+      <subcat id="7030" name="Comics"/>
+    </category>
+    <category id="7100" name="Books - DE">
+      <subcat id="7110" name="Mags"/>
+      <subcat id="7120" name="Ebook"/>
+      <subcat id="7130" name="Comics"/>
+    </category>
+    <category id="7300" name="Books - FR">
+      <subcat id="7310" name="Mags"/>
+      <subcat id="7320" name="Ebook"/>
+      <subcat id="7330" name="Comics"/>
+    </category>
+  </categories>
+</caps>

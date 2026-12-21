@@ -1,0 +1,580 @@
+"""Weboberfläche für Buch-Download."""
+
+from __future__ import annotations
+
+import io
+import logging
+import os
+from datetime import datetime, timedelta, timezone
+
+from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session, url_for
+
+from app.auth import current_user, login_user, logout_user, require_login, secret_key, session_payload
+from app.config import (
+    SECRET_KEYS,
+    add_history,
+    config_dir,
+    grabbed_ids,
+    load_history,
+    load_settings,
+    public_settings,
+    save_settings,
+)
+from app.oidc import (
+    OidcError,
+    authorization_url,
+    decode_id_token,
+    discover,
+    exchange_code,
+    fetch_jwks,
+    fetch_userinfo,
+    new_pkce,
+)
+from app.users import (
+    authenticate,
+    bind_oidc,
+    create_user,
+    delete_user,
+    find_for_oidc,
+    load_users,
+    public_user,
+    update_user,
+    users_exist,
+)
+from app.newznab import (
+    IndexerError,
+    allowed_cover_url,
+    download_nzb,
+    fetch_caps,
+    fetch_cover,
+    nzb_filename,
+    search_books,
+)
+from app.sabnzbd import SabnzbdError, add_nzbs, categories as sab_categories, ping as sab_ping, zip_nzbs
+from app.version import APP_VERSION
+
+logger = logging.getLogger("buch-download")
+_CAPS_CACHE: dict[str, dict] = {}
+
+
+def create_app() -> Flask:
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(message)s",
+    )
+    try:
+        config_dir().mkdir(parents=True, exist_ok=True)
+    except OSError:
+        logger.warning("Konfigurationsordner nicht angelegt: %s", config_dir())
+
+    app = Flask(__name__)
+    app.secret_key = secret_key()
+    app.permanent_session_lifetime = timedelta(days=14)
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+
+    @app.before_request
+    def _guard():
+        return require_login()
+
+    @app.get("/health")
+    def health():
+        settings = load_settings()
+        return {
+            "ok": True,
+            "version": APP_VERSION,
+            "indexer": bool(settings.get("indexer_url") and settings.get("indexer_api_key")),
+            "sabnzbd": bool(settings.get("sabnzbd_url") and settings.get("sabnzbd_api_key")),
+        }
+
+    @app.get("/")
+    def index():
+        return render_template("index.html", version=APP_VERSION)
+
+    @app.route("/setup", methods=["GET", "POST"])
+    def setup():
+        if users_exist():
+            return redirect(url_for("login"))
+        error = ""
+        if request.method == "POST":
+            try:
+                user = create_user(
+                    username=request.form.get("username") or "",
+                    password=request.form.get("password") or "",
+                    display_name=request.form.get("display_name") or "",
+                    allow_password=True,
+                    is_admin=True,
+                )
+                login_user(user)
+                return redirect(url_for("index"))
+            except ValueError as exc:
+                error = str(exc)
+        return render_template("setup.html", version=APP_VERSION, error=error)
+
+    setup_post = setup
+
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if not users_exist():
+            return redirect(url_for("setup"))
+        if current_user():
+            return redirect(url_for("index"))
+        settings = load_settings()
+        error = ""
+        next_url = _safe_next(request.values.get("next"))
+        if request.method == "POST":
+            try:
+                user = authenticate(request.form.get("username") or "", request.form.get("password") or "")
+                login_user(user)
+                return redirect(next_url)
+            except ValueError as exc:
+                error = str(exc)
+        return render_template(
+            "login.html",
+            version=APP_VERSION,
+            error=error,
+            next_url=next_url,
+            oidc_enabled=bool(settings.get("oidc_enabled")),
+        )
+
+    login_post = login
+
+    @app.post("/logout")
+    def logout():
+        logout_user()
+        return redirect(url_for("login"))
+
+    @app.get("/oidc/start")
+    def oidc_start():
+        settings = load_settings()
+        if not settings.get("oidc_enabled"):
+            return redirect(url_for("login"))
+        try:
+            meta = discover(settings.get("oidc_issuer") or "")
+        except OidcError as exc:
+            return render_template(
+                "login.html",
+                version=APP_VERSION,
+                error=str(exc),
+                next_url="/",
+                oidc_enabled=True,
+            )
+        pkce = new_pkce()
+        session["oidc"] = {
+            "state": pkce["state"],
+            "nonce": pkce["nonce"],
+            "verifier": pkce["verifier"],
+            "redirect_uri": _redirect_uri(settings),
+        }
+        return redirect(
+            authorization_url(
+                meta,
+                client_id=settings.get("oidc_client_id") or "",
+                redirect_uri=session["oidc"]["redirect_uri"],
+                pkce=pkce,
+            )
+        )
+
+    @app.get("/oidc/callback")
+    def oidc_callback():
+        settings = load_settings()
+        stored = session.get("oidc") or {}
+        error = request.args.get("error")
+        if error:
+            return _login_error("Pocket ID hat die Anmeldung abgebrochen.")
+        if not stored or request.args.get("state") != stored.get("state"):
+            return _login_error("Die Anmeldung passt nicht zu diesem Browser.")
+        try:
+            meta = discover(settings.get("oidc_issuer") or "")
+            tokens = exchange_code(
+                meta,
+                code=request.args.get("code") or "",
+                redirect_uri=stored.get("redirect_uri") or _redirect_uri(settings),
+                client_id=settings.get("oidc_client_id") or "",
+                client_secret=settings.get("oidc_client_secret") or "",
+                verifier=stored.get("verifier") or "",
+            )
+            claims = decode_id_token(
+                tokens["id_token"],
+                fetch_jwks(meta),
+                issuer=settings.get("oidc_issuer") or "",
+                audience=settings.get("oidc_client_id") or "",
+                nonce=stored.get("nonce") or "",
+            )
+            info = fetch_userinfo(meta, tokens.get("access_token") or "")
+            claims = {**info, **claims}
+        except OidcError as exc:
+            return _login_error(str(exc))
+        user = find_for_oidc(
+            str(claims.get("sub") or ""),
+            str(claims.get("email") or ""),
+            str(claims.get("preferred_username") or claims.get("username") or ""),
+        )
+        session.pop("oidc", None)
+        if not user or not user.get("enabled", True):
+            return _login_error("Dieser Pocket-ID-Benutzer ist in Buch-Download nicht angelegt.")
+        bind_oidc(user, str(claims.get("sub") or ""))
+        login_user(user)
+        return redirect(url_for("index"))
+
+    @app.get("/api/session")
+    def api_session():
+        payload = session_payload()
+        settings = load_settings()
+        payload["oidc_enabled"] = bool(settings.get("oidc_enabled"))
+        return jsonify(payload)
+
+    @app.get("/api/users")
+    def api_users():
+        return jsonify({"items": [public_user(user) for user in load_users()]})
+
+    @app.post("/api/users")
+    def api_users_create():
+        payload = request.get_json(silent=True) or {}
+        try:
+            user = create_user(
+                username=str(payload.get("username") or ""),
+                password=str(payload.get("password") or ""),
+                display_name=str(payload.get("display_name") or ""),
+                email=str(payload.get("email") or ""),
+                allow_password=bool(payload.get("allow_password", True)),
+                is_admin=bool(payload.get("is_admin")),
+                enabled=bool(payload.get("enabled", True)),
+                oidc_sub=str(payload.get("oidc_sub") or ""),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(public_user(user))
+
+    @app.post("/api/users/<user_id>")
+    def api_users_update(user_id: str):
+        payload = request.get_json(silent=True) or {}
+        actor = current_user() or {}
+        try:
+            user = update_user(user_id, payload, actor_id=str(actor.get("id") or ""))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(public_user(user))
+
+    @app.post("/api/users/<user_id>/delete")
+    def api_users_delete(user_id: str):
+        actor = current_user() or {}
+        try:
+            delete_user(user_id, actor_id=str(actor.get("id") or ""))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"ok": True})
+
+    @app.post("/api/oidc/test")
+    def api_oidc_test():
+        payload = request.get_json(silent=True) or {}
+        issuer = str(payload.get("oidc_issuer") or load_settings().get("oidc_issuer") or "")
+        try:
+            meta = discover(issuer)
+        except OidcError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"ok": True, "issuer": meta.get("issuer") or issuer})
+
+    @app.get("/api/settings")
+    def get_settings():
+        return jsonify(public_settings())
+
+    @app.post("/api/settings")
+    def post_settings():
+        payload = request.get_json(silent=True) or {}
+        current = load_settings()
+        merged = dict(current)
+        for key in current:
+            if key in payload and key not in SECRET_KEYS:
+                merged[key] = payload[key]
+        for key in SECRET_KEYS:
+            if payload.get(key):
+                merged[key] = payload[key]
+        try:
+            saved = save_settings(merged)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        _CAPS_CACHE.clear()
+        return jsonify(public_settings(saved))
+
+    @app.post("/api/indexer/test")
+    def test_indexer():
+        settings = _settings_from_request()
+        try:
+            caps = fetch_caps(settings["indexer_url"], settings.get("indexer_api_key") or "")
+        except IndexerError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(
+            {
+                "ok": True,
+                "title": caps.get("title") or "Indexer",
+                "languages": caps.get("languages") or [],
+                "book_categories": caps.get("book_categories") or [],
+            }
+        )
+
+    @app.post("/api/sabnzbd/test")
+    def test_sabnzbd():
+        settings = _settings_from_request()
+        try:
+            result = sab_ping(settings["sabnzbd_url"], settings.get("sabnzbd_api_key") or "")
+        except SabnzbdError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(result)
+
+    @app.get("/api/meta")
+    def meta():
+        settings = load_settings()
+        user = current_user()
+        payload = {
+            "version": APP_VERSION,
+            "settings": public_settings(settings) if user and user.get("is_admin") else _limited_settings(settings),
+            "user": public_user(user) if user else None,
+            "languages": [{"id": "all", "name": "Alle Sprachen"}, {"id": "de", "name": "Deutsch"}],
+            "categories": [],
+            "indexer_ok": False,
+            "sabnzbd_ok": False,
+            "error": "",
+        }
+        if settings.get("indexer_url"):
+            try:
+                caps = _caps(settings)
+                payload["languages"] = caps.get("languages") or payload["languages"]
+                payload["indexer_ok"] = True
+                payload["indexer_title"] = caps.get("title") or ""
+            except IndexerError as exc:
+                payload["error"] = str(exc)
+        if settings.get("sabnzbd_url") and settings.get("sabnzbd_api_key"):
+            try:
+                payload["categories"] = sab_categories(settings["sabnzbd_url"], settings["sabnzbd_api_key"])
+                payload["sabnzbd_ok"] = True
+            except SabnzbdError as exc:
+                payload["sabnzbd_error"] = str(exc)
+        return jsonify(payload)
+
+    @app.get("/api/books")
+    def books():
+        settings = load_settings()
+        query = (request.args.get("q") or "").strip()
+        language = request.args.get("language") or settings.get("language") or "de"
+        kind = request.args.get("kind") or settings.get("kind") or "ebook"
+        sort = request.args.get("sort") or settings.get("sort") or "listed"
+        hide_grabbed = request.args.get("hide_grabbed")
+        if hide_grabbed is None:
+            hide = bool(settings.get("hide_grabbed"))
+        else:
+            hide = hide_grabbed in {"1", "true", "yes", "on"}
+        try:
+            offset = int(request.args.get("offset") or 0)
+        except ValueError:
+            offset = 0
+        try:
+            limit = int(request.args.get("limit") or settings.get("page_size") or 50)
+        except ValueError:
+            limit = 50
+        try:
+            caps = _caps(settings)
+            result = search_books(
+                settings["indexer_url"],
+                settings.get("indexer_api_key") or "",
+                caps,
+                query=query,
+                language=language,
+                kind=kind,
+                offset=offset,
+                limit=limit,
+                sort=sort,
+            )
+        except IndexerError as exc:
+            return jsonify({"error": str(exc)}), 400
+        grabbed = grabbed_ids()
+        items = []
+        for item in result["items"]:
+            row = dict(item)
+            row["grabbed"] = row.get("guid") in grabbed
+            if hide and row["grabbed"]:
+                continue
+            if row.get("cover") and allowed_cover_url(row["cover"], settings["indexer_url"]):
+                row["cover_proxy"] = "/api/cover?u=" + _quote(row["cover"])
+            else:
+                row["cover_proxy"] = ""
+            items.append(row)
+        result["items"] = items
+        result["hide_grabbed"] = hide
+        return jsonify(result)
+
+    @app.get("/api/cover")
+    def cover():
+        settings = load_settings()
+        url = request.args.get("u") or ""
+        if not allowed_cover_url(url, settings.get("indexer_url") or ""):
+            return jsonify({"error": "Cover-Adresse nicht erlaubt"}), 400
+        try:
+            data, content_type = fetch_cover(url)
+        except IndexerError:
+            return Response(status=404)
+        return Response(data, mimetype=content_type or "image/jpeg")
+
+    @app.get("/api/history")
+    def history():
+        return jsonify({"items": load_history()})
+
+    @app.post("/api/grab")
+    def grab():
+        payload = request.get_json(silent=True) or {}
+        items = payload.get("items") or []
+        category = str(payload.get("category") or load_settings().get("sabnzbd_category") or "")
+        if not items:
+            return jsonify({"error": "Keine Bücher ausgewählt"}), 400
+        settings = load_settings()
+        try:
+            files = _download_selected(settings, items)
+            result = add_nzbs(
+                settings.get("sabnzbd_url") or "",
+                settings.get("sabnzbd_api_key") or "",
+                files,
+                category=category,
+            )
+        except (IndexerError, SabnzbdError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        now = datetime.now(timezone.utc).isoformat()
+        add_history(
+            [
+                {
+                    "guid": item.get("guid") or "",
+                    "title": item.get("title") or "",
+                    "category": category,
+                    "when": now,
+                }
+                for item in items
+            ]
+        )
+        if category:
+            settings["sabnzbd_category"] = category
+            save_settings(settings)
+        return jsonify(
+            {
+                "ok": True,
+                "count": len(files),
+                "category": category,
+                "ids": result.get("nzo_ids") or [],
+            }
+        )
+
+    @app.post("/api/nzb")
+    def nzb_download():
+        payload = request.get_json(silent=True) or {}
+        items = payload.get("items") or []
+        if not items:
+            return jsonify({"error": "Keine Bücher ausgewählt"}), 400
+        settings = load_settings()
+        try:
+            files = _download_selected(settings, items)
+        except IndexerError as exc:
+            return jsonify({"error": str(exc)}), 400
+        if len(files) == 1:
+            filename, data = files[0]
+            return send_file(
+                io.BytesIO(data),
+                mimetype="application/x-nzb",
+                as_attachment=True,
+                download_name=filename,
+            )
+        archive = zip_nzbs(files)
+        return send_file(
+            io.BytesIO(archive),
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name="buecher-nzb.zip",
+        )
+
+    return app
+
+
+def _caps(settings: dict) -> dict:
+    key = f"{settings.get('indexer_url')}|{settings.get('indexer_api_key')}"
+    cached = _CAPS_CACHE.get(key)
+    if cached:
+        return cached
+    caps = fetch_caps(settings.get("indexer_url") or "", settings.get("indexer_api_key") or "")
+    _CAPS_CACHE[key] = caps
+    return caps
+
+
+def _settings_from_request() -> dict:
+    payload = request.get_json(silent=True) or {}
+    settings = load_settings()
+    for key in ("indexer_preset", "indexer_url", "sabnzbd_url"):
+        if payload.get(key):
+            settings[key] = payload[key]
+    for key in SECRET_KEYS:
+        if payload.get(key):
+            settings[key] = payload[key]
+    if settings.get("indexer_preset") == "treasure-maps":
+        settings["indexer_url"] = "https://treasure-maps.com"
+    return settings
+
+
+def _download_selected(settings: dict, items: list[dict]) -> list[tuple[str, bytes]]:
+    files = []
+    api_key = settings.get("indexer_api_key") or ""
+    for index, item in enumerate(items, start=1):
+        url = item.get("nzb_url") or ""
+        data, _filename = download_nzb(url, api_key)
+        title = item.get("title") or f"buch-{index}"
+        files.append((nzb_filename(title, f"buch-{index}"), data))
+    return files
+
+
+def _quote(value: str) -> str:
+    from urllib.parse import quote
+
+    return quote(value, safe="")
+
+
+def _safe_next(value: str | None) -> str:
+    text = (value or "/").strip()
+    if not text.startswith("/") or text.startswith("//"):
+        return "/"
+    return text
+
+
+def _redirect_uri(settings: dict) -> str:
+    public = (settings.get("public_url") or "").rstrip("/")
+    if public:
+        return public + "/oidc/callback"
+    return request.url_root.rstrip("/") + "/oidc/callback"
+
+
+def _login_error(message: str):
+    settings = load_settings()
+    return render_template(
+        "login.html",
+        version=APP_VERSION,
+        error=message,
+        next_url="/",
+        oidc_enabled=bool(settings.get("oidc_enabled")),
+    )
+
+
+def _limited_settings(settings: dict) -> dict:
+    data = public_settings(settings)
+    for key in (
+        "indexer_api_key",
+        "sabnzbd_api_key",
+        "oidc_client_secret",
+        "oidc_client_id",
+        "oidc_issuer",
+        "indexer_url",
+        "sabnzbd_url",
+    ):
+        data[key] = ""
+    return data
+
+
+app = create_app()
+
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "8796"))
+    app.run(host="0.0.0.0", port=port, debug=False)

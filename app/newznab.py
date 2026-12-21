@@ -1,0 +1,614 @@
+"""Newznab-Client für Buchlisten, Suche und NZB-Download."""
+
+from __future__ import annotations
+
+import re
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.request import Request, urlopen
+
+USER_AGENT = "buch-download/1.0"
+ISBN_RE = re.compile(r"^(?:97[89])?\d{9}[\dXx]$")
+LANG_LABELS = {
+    "all": "Alle Sprachen",
+    "de": "Deutsch",
+    "en": "Englisch",
+    "fr": "Französisch",
+    "es": "Spanisch",
+    "it": "Italienisch",
+    "nl": "Niederländisch",
+}
+LANG_TOKENS = {
+    "de": ("de", "german", "deutsch", "ger"),
+    "en": ("en", "english", "englisch", "eng"),
+    "fr": ("fr", "french", "französisch", "franzoesisch", "francais", "français"),
+    "es": ("es", "spanish", "spanisch", "espanol", "español"),
+    "it": ("it", "italian", "italienisch", "italiano"),
+    "nl": ("nl", "dutch", "niederländisch", "niederlaendisch"),
+}
+KIND_SUFFIX = {"mags": "10", "ebook": "20", "comics": "30"}
+
+
+class IndexerError(Exception):
+    """Fehler vom Indexer oder bei der Verbindung."""
+
+
+def api_url(base_url: str) -> str:
+    base = (base_url or "").rstrip("/")
+    if base.endswith("/api"):
+        return base
+    return base + "/api"
+
+
+def detect_isbn(query: str) -> str:
+    compact = re.sub(r"[^0-9Xx]", "", query or "")
+    if ISBN_RE.match(compact):
+        return compact.upper()
+    return ""
+
+
+def fetch_caps(base_url: str, api_key: str = "") -> dict[str, Any]:
+    params = {"t": "caps"}
+    if api_key:
+        params["apikey"] = api_key
+    root = _get_xml(api_url(base_url), params)
+    _raise_if_error(root)
+    searching = {}
+    search_el = _first(root, "searching")
+    if search_el is not None:
+        for child in list(search_el):
+            searching[_local(child.tag)] = {
+                "available": (child.attrib.get("available") or "").lower() == "yes",
+                "params": [part.strip() for part in (child.attrib.get("supportedParams") or "").split(",") if part.strip()],
+            }
+    categories = []
+    cats_el = _first(root, "categories")
+    if cats_el is not None:
+        for cat in _children(cats_el, "category"):
+            entry = {
+                "id": cat.attrib.get("id") or "",
+                "name": cat.attrib.get("name") or "",
+                "subcats": [
+                    {"id": sub.attrib.get("id") or "", "name": sub.attrib.get("name") or ""}
+                    for sub in _children(cat, "subcat")
+                ],
+            }
+            categories.append(entry)
+    limits = _first(root, "limits")
+    server = _first(root, "server")
+    return {
+        "title": (server.attrib.get("title") if server is not None else "") or "",
+        "max_limit": int((limits.attrib.get("max") if limits is not None else 100) or 100),
+        "default_limit": int((limits.attrib.get("default") if limits is not None else 50) or 50),
+        "searching": searching,
+        "categories": categories,
+        "languages": languages_from_categories(categories),
+        "book_categories": book_categories(categories),
+    }
+
+
+def languages_from_categories(categories: list[dict[str, Any]]) -> list[dict[str, str]]:
+    found = {"all": LANG_LABELS["all"]}
+    books = book_categories(categories)
+    if not books:
+        return [{"id": "all", "name": LANG_LABELS["all"]}]
+    unlabeled = False
+    for cat in books:
+        lang = language_of_category(cat["name"])
+        if lang:
+            found[lang] = LANG_LABELS.get(lang, cat["name"])
+        else:
+            unlabeled = True
+    if unlabeled and "en" not in found:
+        found["en"] = LANG_LABELS["en"]
+    elif unlabeled:
+        found["en"] = LANG_LABELS["en"]
+    order = ["all", "de", "en", "fr", "es", "it", "nl"]
+    result = []
+    for key in order:
+        if key in found:
+            result.append({"id": key, "name": found[key]})
+    for key, name in found.items():
+        if key not in order:
+            result.append({"id": key, "name": name})
+    return result
+
+
+def language_of_category(name: str) -> str:
+    text = (name or "").strip().lower()
+    if not text:
+        return ""
+    match = re.search(r"(?:^|[\s/_-])(de|en|fr|es|it|nl)$", text)
+    if match:
+        return match.group(1)
+    for lang, tokens in LANG_TOKENS.items():
+        for token in tokens:
+            if re.search(rf"(?:^|[\s/_(-]){re.escape(token)}(?:$|[\s/_)-])", text):
+                return lang
+    return ""
+
+
+def book_categories(categories: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    result = []
+    for cat in categories:
+        name = (cat.get("name") or "").lower()
+        cid = str(cat.get("id") or "")
+        if "book" in name or cid.startswith("7"):
+            result.append(cat)
+    return result
+
+
+def categories_for(caps: dict[str, Any], language: str, kind: str) -> list[str]:
+    books = caps.get("book_categories") or book_categories(caps.get("categories") or [])
+    if not books:
+        fallback = {"ebook": "7020", "mags": "7010", "comics": "7030", "all": "7000"}
+        return [fallback.get(kind, "7020")]
+
+    selected: list[dict[str, Any]] = []
+    language = language or "all"
+    for cat in books:
+        cat_lang = language_of_category(cat.get("name") or "")
+        if language == "all":
+            selected.append(cat)
+        elif cat_lang == language:
+            selected.append(cat)
+        elif language == "en" and not cat_lang:
+            selected.append(cat)
+
+    if not selected:
+        selected = books
+
+    ids: list[str] = []
+    suffix = KIND_SUFFIX.get(kind)
+    for cat in selected:
+        if kind == "all" or not suffix:
+            ids.append(str(cat["id"]))
+            continue
+        matched = False
+        for sub in cat.get("subcats") or []:
+            sid = str(sub.get("id") or "")
+            sname = (sub.get("name") or "").lower()
+            if sid.endswith(suffix) or _kind_matches(kind, sname):
+                ids.append(sid)
+                matched = True
+        if not matched:
+            ids.append(str(cat["id"]))
+    return _unique(ids)
+
+
+def search_books(
+    base_url: str,
+    api_key: str,
+    caps: dict[str, Any],
+    query: str = "",
+    language: str = "de",
+    kind: str = "ebook",
+    offset: int = 0,
+    limit: int = 50,
+    sort: str = "listed",
+) -> dict[str, Any]:
+    if not api_key:
+        raise IndexerError("Indexer-API-Key fehlt")
+    cats = categories_for(caps, language, kind)
+    limit = max(1, min(int(limit or 50), int(caps.get("max_limit") or 100), 100))
+    offset = max(0, int(offset or 0))
+    isbn = detect_isbn(query)
+    book_search = (caps.get("searching") or {}).get("book-search") or {}
+    params_supported = set(book_search.get("params") or [])
+    use_book = bool(book_search.get("available", True))
+
+    attempts: list[dict[str, str]] = []
+    if isbn and use_book:
+        if len(isbn) == 13 and (not params_supported or "isbn_13" in params_supported or "isbn" in params_supported):
+            key = "isbn_13" if (not params_supported or "isbn_13" in params_supported) else "isbn"
+            attempts.append({"t": "book", key: isbn})
+        elif not params_supported or "isbn" in params_supported:
+            attempts.append({"t": "book", "isbn": isbn})
+        attempts.append({"t": "book", "q": isbn})
+        attempts.append({"t": "search", "q": isbn})
+    elif query and use_book:
+        attempts.append({"t": "book", "q": query})
+        if "author" in params_supported:
+            attempts.append({"t": "book", "author": query})
+        if "title" in params_supported:
+            attempts.append({"t": "book", "title": query})
+        attempts.append({"t": "search", "q": query})
+    elif query:
+        attempts.append({"t": "search", "q": query})
+    else:
+        attempts.append({"t": "book" if use_book else "search"})
+        if use_book:
+            attempts.append({"t": "search"})
+
+    last_error = None
+    parsed = {"items": [], "total": 0, "offset": offset}
+    used = attempts[0]
+    for attempt in attempts:
+        used = attempt
+        try:
+            parsed = _run_search(base_url, api_key, attempt, cats, offset, limit)
+        except IndexerError as exc:
+            last_error = exc
+            continue
+        if parsed["items"] or not query:
+            break
+    if last_error and not parsed["items"] and query:
+        # Letzte leere Antwort ist in Ordnung, ausser alle Versuche sind fehlgeschlagen.
+        if last_error and used is attempts[-1] and not parsed["items"]:
+            pass
+    if last_error and not parsed.get("ok", True) and not parsed["items"]:
+        raise last_error
+
+    items = parsed["items"]
+    if language not in {"", "all"}:
+        items = [item for item in items if _item_matches_language(item, language, cats)]
+    items = sort_items(items, sort)
+    return {
+        "items": items,
+        "total": parsed.get("total") or len(items),
+        "offset": offset,
+        "limit": limit,
+        "categories": cats,
+        "query": query,
+        "isbn": isbn,
+        "search": used,
+    }
+
+
+def sort_items(items: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
+    if sort == "published":
+        return sorted(items, key=_published_sort_key, reverse=True)
+    return sorted(items, key=_listed_sort_key, reverse=True)
+
+
+def download_nzb(url: str, api_key: str, timeout: int = 45) -> tuple[bytes, str]:
+    if not url:
+        raise IndexerError("Keine NZB-Adresse vorhanden")
+    target = _with_apikey(url, api_key)
+    data, headers = _get_bytes(target, timeout=timeout)
+    filename = _filename_from_headers(headers) or "download.nzb"
+    if not _looks_like_nzb(data):
+        text = data[:300].decode("utf-8", errors="replace")
+        if "<error" in text.lower():
+            try:
+                root = ET.fromstring(data)
+                _raise_if_error(root)
+            except ET.ParseError:
+                pass
+        raise IndexerError("Indexer hat keine NZB-Datei geliefert")
+    if not filename.lower().endswith(".nzb"):
+        filename += ".nzb"
+    return data, filename
+
+
+def fetch_cover(url: str, timeout: int = 20) -> tuple[bytes, str]:
+    data, headers = _get_bytes(url, timeout=timeout)
+    content_type = headers.get("Content-Type") or "image/jpeg"
+    return data, content_type.split(";")[0].strip()
+
+
+def allowed_cover_url(cover_url: str, indexer_url: str) -> bool:
+    if not cover_url:
+        return False
+    cover = urlparse(cover_url)
+    indexer = urlparse(indexer_url if "://" in indexer_url else "https://" + indexer_url)
+    if cover.scheme not in {"http", "https"}:
+        return False
+    if not cover.hostname:
+        return False
+    host = cover.hostname.lower()
+    indexer_host = (indexer.hostname or "").lower()
+    if host == indexer_host:
+        return True
+    if indexer_host and (host.endswith("." + indexer_host) or indexer_host.endswith("." + host)):
+        return True
+    # Viele Indexer legen Cover auf eine eigene CDN-Domain derselben Seite.
+    if indexer_host.count(".") >= 1:
+        base = ".".join(indexer_host.split(".")[-2:])
+        if host == base or host.endswith("." + base):
+            return True
+    if host in {"127.0.0.1", "localhost"}:
+        return True
+    return False
+
+
+def _run_search(
+    base_url: str,
+    api_key: str,
+    attempt: dict[str, str],
+    cats: list[str],
+    offset: int,
+    limit: int,
+) -> dict[str, Any]:
+    params = {
+        "apikey": api_key,
+        "extended": "1",
+        "limit": str(limit),
+        "offset": str(offset),
+        "cat": ",".join(cats),
+        **attempt,
+    }
+    root = _get_xml(api_url(base_url), params)
+    _raise_if_error(root)
+    return parse_feed(root)
+
+
+def parse_feed(root: ET.Element) -> dict[str, Any]:
+    channel = _first(root, "channel")
+    if channel is None:
+        channel = root
+    response = None
+    for child in list(channel):
+        if _local(child.tag) == "response":
+            response = child
+            break
+    items = [parse_item(item) for item in _children(channel, "item")]
+    total = len(items)
+    offset = 0
+    if response is not None:
+        try:
+            total = int(response.attrib.get("total") or total)
+        except ValueError:
+            total = len(items)
+        try:
+            offset = int(response.attrib.get("offset") or 0)
+        except ValueError:
+            offset = 0
+    return {"items": items, "total": total, "offset": offset, "ok": True}
+
+
+def parse_item(item: ET.Element) -> dict[str, Any]:
+    attrs = _attrs(item)
+    enclosure = None
+    for child in list(item):
+        if _local(child.tag) == "enclosure":
+            enclosure = child
+            break
+    title = _child_text(item, "title")
+    guid = _child_text(item, "guid") or _child_text(item, "link") or title
+    nzb_url = ""
+    size = _to_int(attrs.get("size"))
+    if enclosure is not None:
+        nzb_url = enclosure.attrib.get("url") or ""
+        size = size or _to_int(enclosure.attrib.get("length"))
+    if not nzb_url:
+        nzb_url = _child_text(item, "link")
+    pub = _parse_date(_child_text(item, "pubDate") or attrs.get("usenetdate") or "")
+    published = _parse_date(attrs.get("publishdate") or "")
+    year = attrs.get("year") or (str(published.year) if published else "")
+    category_ids = attrs.get("category_ids") or ([attrs["category"]] if attrs.get("category") else [])
+    return {
+        "guid": guid,
+        "title": title,
+        "author": attrs.get("author") or "",
+        "booktitle": attrs.get("booktitle") or attrs.get("title") or "",
+        "isbn": attrs.get("isbn") or attrs.get("isbn_13") or "",
+        "publisher": attrs.get("publisher") or "",
+        "language": attrs.get("language") or "",
+        "year": year,
+        "pages": attrs.get("pages") or "",
+        "cover": attrs.get("coverurl") or attrs.get("cover") or "",
+        "category": _child_text(item, "category") or "",
+        "category_ids": category_ids if isinstance(category_ids, list) else [category_ids],
+        "size": size,
+        "grabs": _to_int(attrs.get("grabs")),
+        "files": _to_int(attrs.get("files")),
+        "pubdate": pub.isoformat() if pub else "",
+        "publishdate": published.isoformat() if published else "",
+        "nzb_url": nzb_url,
+        "details": _child_text(item, "comments") or guid,
+    }
+
+
+def _item_matches_language(item: dict[str, Any], language: str, cats: list[str]) -> bool:
+    item_lang = language_of_category(item.get("language") or "") or (item.get("language") or "").strip().lower()
+    if item_lang:
+        tokens = LANG_TOKENS.get(language, (language,))
+        if item_lang in tokens or item_lang == language:
+            return True
+        # Wenn der Indexer eine Sprache liefert und sie nicht passt, ausblenden.
+        if item_lang in {token for values in LANG_TOKENS.values() for token in values} or len(item_lang) <= 3:
+            return False
+    ids = [str(value) for value in (item.get("category_ids") or [])]
+    if ids and cats:
+        return any(item_id in cats or item_id[:2] == cat[:2] for item_id in ids for cat in cats)
+    category_name = item.get("category") or ""
+    detected = language_of_category(category_name)
+    if detected:
+        return detected == language
+    return True
+
+
+def _kind_matches(kind: str, name: str) -> bool:
+    if kind == "ebook":
+        return "ebook" in name or "e-book" in name or name == "books"
+    if kind == "mags":
+        return "mag" in name
+    if kind == "comics":
+        return "comic" in name
+    return True
+
+
+def _listed_sort_key(item: dict[str, Any]) -> tuple:
+    return (_parse_iso(item.get("pubdate")), item.get("title") or "")
+
+
+def _published_sort_key(item: dict[str, Any]) -> tuple:
+    published = _parse_iso(item.get("publishdate"))
+    year = 0
+    try:
+        year = int(str(item.get("year") or "0")[:4])
+    except ValueError:
+        year = 0
+    listed = _parse_iso(item.get("pubdate"))
+    stamp = published.timestamp() if published.year > 1971 else (datetime(year, 1, 1, tzinfo=timezone.utc).timestamp() if year else 0)
+    return (stamp, listed, item.get("title") or "")
+
+
+def _parse_iso(value: str) -> datetime:
+    if not value:
+        return datetime.fromtimestamp(0, tz=timezone.utc)
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    except ValueError:
+        return datetime.fromtimestamp(0, tz=timezone.utc)
+
+
+def _parse_date(value: str) -> datetime | None:
+    text = (value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = parsedate_to_datetime(text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    except (TypeError, ValueError, IndexError):
+        pass
+    for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%Y"):
+        try:
+            parsed = datetime.strptime(text[:19] if fmt != "%Y" else text[:4], fmt)
+            return parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
+
+
+def _attrs(item: ET.Element) -> dict[str, Any]:
+    attrs: dict[str, Any] = {}
+    categories: list[str] = []
+    for child in item.iter():
+        if _local(child.tag) != "attr":
+            continue
+        name = (child.attrib.get("name") or "").strip().lower()
+        value = child.attrib.get("value") or ""
+        if not name:
+            continue
+        if name == "category":
+            categories.append(value)
+        else:
+            attrs[name] = value
+    if categories:
+        attrs["category"] = categories[0]
+        attrs["category_ids"] = categories
+    return attrs
+
+
+def _get_xml(url: str, params: dict[str, str]) -> ET.Element:
+    data, _headers = _get_bytes(url + "?" + urlencode(params))
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError as exc:
+        snippet = data[:180].decode("utf-8", errors="replace")
+        raise IndexerError(f"Indexer-Antwort ist kein XML: {snippet}") from exc
+
+
+def _get_bytes(url: str, timeout: int = 30) -> tuple[bytes, dict[str, str]]:
+    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            headers = {key: value for key, value in response.headers.items()}
+            return response.read(), headers
+    except HTTPError as exc:
+        raise IndexerError(f"Indexer antwortet mit HTTP {exc.code}") from exc
+    except URLError as exc:
+        raise IndexerError(f"Indexer nicht erreichbar: {exc.reason}") from exc
+    except TimeoutError as exc:
+        raise IndexerError("Indexer antwortet nicht") from exc
+
+
+def _raise_if_error(root: ET.Element) -> None:
+    if _local(root.tag) == "error":
+        code = root.attrib.get("code") or ""
+        description = root.attrib.get("description") or "Unbekannter Indexer-Fehler"
+        raise IndexerError(f"{description} ({code})" if code else description)
+    error = _first(root, "error")
+    if error is not None:
+        code = error.attrib.get("code") or ""
+        description = error.attrib.get("description") or "Unbekannter Indexer-Fehler"
+        raise IndexerError(f"{description} ({code})" if code else description)
+
+
+def _with_apikey(url: str, api_key: str) -> str:
+    if not api_key:
+        return url
+    parsed = urlparse(url)
+    query = dict(parse_qsl(parsed.query, keep_blank_values=True))
+    if "apikey" not in query and "r" not in query:
+        query["apikey"] = api_key
+        parsed = parsed._replace(query=urlencode(query))
+        return urlunparse(parsed)
+    return url
+
+
+def _filename_from_headers(headers: dict[str, str]) -> str:
+    disposition = headers.get("Content-Disposition") or headers.get("content-disposition") or ""
+    match = re.search(r'filename\*?=(?:UTF-8\'\')?"?([^";]+)"?', disposition, re.I)
+    if match:
+        return match.group(1).strip()
+    return ""
+
+
+def _looks_like_nzb(data: bytes) -> bool:
+    head = data[:400].lstrip().lower()
+    return b"<nzb" in head or (head.startswith(b"<?xml") and b"nzb" in data[:2000].lower())
+
+
+def _child_text(element: ET.Element, name: str) -> str:
+    child = _first(element, name)
+    if child is None or child.text is None:
+        return ""
+    return child.text.strip()
+
+
+def _first(element: ET.Element, name: str) -> ET.Element | None:
+    wanted = name.lower()
+    for child in list(element):
+        if _local(child.tag) == wanted:
+            return child
+    if _local(element.tag) == wanted:
+        return element
+    return None
+
+
+def _children(element: ET.Element, name: str) -> list[ET.Element]:
+    wanted = name.lower()
+    return [child for child in list(element) if _local(child.tag) == wanted]
+
+
+def _local(tag: str) -> str:
+    return tag.split("}", 1)[-1].lower()
+
+
+def _to_int(value: Any) -> int:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return 0
+
+
+def _unique(values: list[str]) -> list[str]:
+    seen = set()
+    result = []
+    for value in values:
+        if value and value not in seen:
+            seen.add(value)
+            result.append(value)
+    return result
+
+
+def nzb_filename(title: str, fallback: str = "buch") -> str:
+    text = re.sub(r"[^\w.\- äöüÄÖÜß]+", "_", title or fallback, flags=re.UNICODE).strip(" ._")
+    text = re.sub(r"\s+", " ", text)
+    if not text:
+        text = fallback
+    if not text.lower().endswith(".nzb"):
+        text += ".nzb"
+    return text[:180]

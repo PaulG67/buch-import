@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Buch-Download">
+  <rect width="64" height="64" rx="14" fill="#1d3b4a"/>
+  <path fill="#f4efe4" d="M16 14h22a4 4 0 0 1 4 4v32a3 3 0 0 0-3-3H16V14z"/>
+  <path fill="#d7c4a3" d="M42 18h6a2 2 0 0 1 2 2v30H42V18z"/>
+  <path fill="#1d3b4a" d="M22 22h14v2H22zm0 6h14v2H22zm0 6h10v2H22z"/>
+  <path fill="#e8b15a" d="M40 40h12l-6 8-6-8z"/>
+  <rect x="44.5" y="34" width="3" height="8" rx="1" fill="#e8b15a"/>
+</svg>
