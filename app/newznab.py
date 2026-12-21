@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from urllib.request import Request, urlopen
 
-USER_AGENT = "buch-download/1.0"
+USER_AGENT = "buch-import/1.2"
 ISBN_RE = re.compile(r"^(?:97[89])?\d{9}[\dXx]$")
 LANG_LABELS = {
     "all": "Alle Sprachen",

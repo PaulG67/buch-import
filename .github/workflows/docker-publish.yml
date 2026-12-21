@@ -20,7 +20,7 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: pytest
         env:
-          CONFIG_DIR: ${{ runner.temp }}/buch-download-config
+          CONFIG_DIR: ${{ runner.temp }}/buch-import-config
 
   docker:
     needs: test
@@ -38,7 +38,7 @@ jobs:
       - uses: docker/metadata-action@v5
         id: meta
         with:
-          images: ghcr.io/paulg67/buch-download
+          images: ghcr.io/paulg67/buch-import
           tags: |
             type=raw,value=latest
             type=sha,prefix=

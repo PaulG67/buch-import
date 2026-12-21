@@ -1,9 +1,9 @@
 FROM python:3.12-slim
 
-LABEL org.opencontainers.image.title="Buch-Download"
+LABEL org.opencontainers.image.title="Buch-Import"
 LABEL org.opencontainers.image.description="Buecher vom Usenet-Indexer suchen und an SABnzbd uebergeben"
-LABEL org.opencontainers.image.source="https://github.com/PaulG67/buch-download"
-LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/PaulG67/buch-download/main/icon.png"
+LABEL org.opencontainers.image.source="https://github.com/PaulG67/buch-import"
+LABEL net.unraid.docker.icon="https://raw.githubusercontent.com/PaulG67/buch-import/main/icon.png"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

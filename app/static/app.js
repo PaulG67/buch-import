@@ -48,7 +48,12 @@ async function api(path, options = {}) {
       window.location.href = "/setup";
       throw new Error("Zuerst einrichten");
     }
-    if (!response.ok) throw new Error(data.error || "Anfrage fehlgeschlagen");
+    if (!response.ok) {
+      const error = new Error(data.error || "Anfrage fehlgeschlagen");
+      error.status = response.status;
+      error.data = data;
+      throw error;
+    }
     return data;
   }
   if (!response.ok) throw new Error("Anfrage fehlgeschlagen");
@@ -137,21 +142,57 @@ async function loadBooks(reset = false) {
   }
 }
 
+function knownGrabMessage(items) {
+  const known = items.filter((item) => item.grabbed);
+  if (!known.length) return "";
+  const lines = known.map((item) => {
+    const when = item.grabbed_when ? ` (${formatWhen(item.grabbed_when)})` : "";
+    return `• ${item.title || item.booktitle || "Buch"}${when}`;
+  });
+  return `Diese Bücher wurden schon an SABnzbd übergeben:\n\n${lines.join("\n")}\n\nTrotzdem erneut senden?`;
+}
+
 async function grabSelected(items = selectedItems()) {
   if (!items.length) {
     flash("Bitte zuerst ein Buch wählen.");
     return;
   }
+  let force = false;
+  const warning = knownGrabMessage(items);
+  if (warning) {
+    if (!window.confirm(warning)) return;
+    force = true;
+  }
   try {
     const result = await api("/api/grab", {
       method: "POST",
-      body: JSON.stringify({ items, category: state.category }),
+      body: JSON.stringify({ items, category: state.category, force }),
     });
     flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
     state.selected.clear();
     await loadBooks(false);
     flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
   } catch (error) {
+    if (error.status === 409 && error.data && error.data.confirm) {
+      const titles = (error.data.already || []).map((item) => `• ${item.title || "Buch"}`).join("\n");
+      if (window.confirm(`Diese Bücher wurden schon an SABnzbd übergeben:\n\n${titles}\n\nTrotzdem erneut senden?`)) {
+        try {
+          const result = await api("/api/grab", {
+            method: "POST",
+            body: JSON.stringify({ items, category: state.category, force: true }),
+          });
+          flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
+          state.selected.clear();
+          await loadBooks(false);
+          flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
+          return;
+        } catch (retryError) {
+          flash(retryError.message);
+          return;
+        }
+      }
+      return;
+    }
     flash(error.message);
   }
 }
@@ -228,7 +269,7 @@ function renderBooks() {
             ${categories.map((item) => `<option value="${escapeHtml(item)}" ${item === state.category ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
           </select>
         </label>
-        <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Geladene ausblenden</label>
+        <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Schon geladene ausblenden</label>
       </div>
       <div class="actions">
         <button type="button" class="primary" id="grab-btn">Auswahl an SABnzbd</button>
@@ -319,7 +360,7 @@ function renderBookRows() {
           <div class="tags">
             ${item.category ? `<span class="tag">${escapeHtml(item.category)}</span>` : ""}
             ${item.language ? `<span class="tag">${escapeHtml(item.language)}</span>` : ""}
-            ${item.grabbed ? `<span class="tag">geladen</span>` : ""}
+            ${item.grabbed ? `<span class="tag">schon geladen${item.grabbed_when ? " · " + escapeHtml(formatWhen(item.grabbed_when)) : ""}</span>` : ""}
           </div>
         </div>
         <div class="book-actions">
@@ -615,9 +656,9 @@ async function renderHistory() {
     appEl.innerHTML = `
       <div class="card">
         <table class="history-table">
-          <thead><tr><th>Zeit</th><th>Titel</th><th>Kategorie</th></tr></thead>
+          <thead><tr><th>Zeit</th><th>Titel</th><th>Autor</th><th>ISBN</th><th>Kategorie</th></tr></thead>
           <tbody>
-            ${items.map((item) => `<tr><td>${escapeHtml(formatWhen(item.when))}</td><td>${escapeHtml(item.title || "")}</td><td>${escapeHtml(item.category || "")}</td></tr>`).join("")}
+            ${items.map((item) => `<tr><td>${escapeHtml(formatWhen(item.when))}</td><td>${escapeHtml(item.booktitle || item.title || "")}</td><td>${escapeHtml(item.author || "")}</td><td>${escapeHtml(item.isbn || "")}</td><td>${escapeHtml(item.category || "")}</td></tr>`).join("")}
           </tbody>
         </table>
       </div>

@@ -29,7 +29,7 @@ def secret_key() -> str:
     env = (os.environ.get("SECRET_KEY") or "").strip()
     if env:
         return env
-    for folder in (config_dir(), Path(tempfile.gettempdir()) / "buch-download"):
+    for folder in (config_dir(), Path(tempfile.gettempdir()) / "buch-import"):
         path = folder / "secret.key"
         try:
             if path.is_file():

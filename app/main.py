@@ -1,4 +1,4 @@
-"""Weboberfläche für Buch-Download."""
+"""Weboberfläche für Buch-Import."""
 
 from __future__ import annotations
 
@@ -14,14 +14,12 @@ from flask import Flask, Response, jsonify, redirect, render_template, request, 
 from app.auth import current_user, login_user, logout_user, require_login, secret_key, session_payload
 from app.config import (
     SECRET_KEYS,
-    add_history,
     config_dir,
-    grabbed_ids,
-    load_history,
     load_settings,
     public_settings,
     save_settings,
 )
+from app.history import add_history, already_known, load_history, mark_known
 from app.oidc import (
     OidcError,
     authorization_url,
@@ -55,7 +53,7 @@ from app.newznab import (
 from app.sabnzbd import SabnzbdError, add_nzbs, categories as sab_categories, ping as sab_ping, zip_nzbs
 from app.version import APP_VERSION
 
-logger = logging.getLogger("buch-download")
+logger = logging.getLogger("buch-import")
 _CAPS_CACHE: dict[str, dict] = {}
 
 
@@ -219,7 +217,7 @@ def create_app() -> Flask:
         )
         session.pop("oidc", None)
         if not user or not user.get("enabled", True):
-            return _login_error("Dieser Pocket-ID-Benutzer ist in Buch-Download nicht angelegt.")
+            return _login_error("Dieser Pocket-ID-Benutzer ist in Buch-Import nicht angelegt.")
         bind_oidc(user, str(claims.get("sub") or ""))
         login_user(user)
         return redirect(url_for("index"))
@@ -394,11 +392,10 @@ def create_app() -> Flask:
             )
         except IndexerError as exc:
             return jsonify({"error": str(exc)}), 400
-        grabbed = grabbed_ids()
+        history = load_history()
         items = []
         for item in result["items"]:
-            row = dict(item)
-            row["grabbed"] = row.get("guid") in grabbed
+            row = mark_known(item, history)
             if hide and row["grabbed"]:
                 continue
             if row.get("cover") and allowed_cover_url(row["cover"], settings["indexer_url"]):
@@ -433,6 +430,17 @@ def create_app() -> Flask:
         category = str(payload.get("category") or load_settings().get("sabnzbd_category") or "")
         if not items:
             return jsonify({"error": "Keine Bücher ausgewählt"}), 400
+        known = already_known(items)
+        if known and not payload.get("force"):
+            titles = ", ".join(item.get("title") or "Buch" for item in known[:8])
+            extra = "" if len(known) <= 8 else f" und {len(known) - 8} weitere"
+            return jsonify(
+                {
+                    "error": f"Schon an SABnzbd übergeben: {titles}{extra}",
+                    "already": known,
+                    "confirm": True,
+                }
+            ), 409
         settings = load_settings()
         try:
             files = _download_selected(settings, items)
@@ -450,6 +458,9 @@ def create_app() -> Flask:
                 {
                     "guid": item.get("guid") or "",
                     "title": item.get("title") or "",
+                    "booktitle": item.get("booktitle") or "",
+                    "author": item.get("author") or "",
+                    "isbn": item.get("isbn") or "",
                     "category": category,
                     "when": now,
                 }

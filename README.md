@@ -1,27 +1,31 @@
-# Buch-Download
+# Buch-Import
 
-Bücher von einem Usenet-Indexer anzeigen, nach Sprache filtern und die NZB-Dateien an SABnzbd übergeben.
+Bücher von einem Usenet-Indexer suchen und die NZB-Dateien an SABnzbd übergeben.
 
 Die Liste ist nach Datum sortiert. Du kannst nach Autor, Titel oder ISBN suchen, ein oder mehrere Bücher wählen und die NZB-Datei oder ein ZIP aller NZBs an SABnzbd schicken. Die Kategorie kommt aus SABnzbd und ist in der Oberfläche wählbar.
 
 Treasure Maps ist voreingestellt. Ein anderer Newznab-Indexer geht über eigene URL und API-Key.
 
+Die App merkt sich kompakt, welche Bücher schon an SABnzbd gingen. Gespeichert werden nur Kennung, Titel, Autor, ISBN und Zeitpunkt, keine NZB-Dateien und keine Cover. Beim erneuten Senden erscheint ein Hinweis.
+
 ## Unraid
 
-Image: `ghcr.io/paulg67/buch-download:latest`
+Image: `ghcr.io/paulg67/buch-import:latest`
 
 ### 1. Vorlage installieren
 
 Im Unraid-Terminal:
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-download/main/unraid/install-template.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-import/main/unraid/install-template.sh)
 ```
+
+Falls die alte Vorlage **buch-download** noch in der Liste steht, entfernt das Skript sie.
 
 ### 2. Container anlegen
 
 1. **Docker → Container hinzufügen**
-2. Vorlage **buch-download**
+2. Vorlage **buch-import**
 3. **Apply**
 
 Web-UI nur im LAN: `http://UNRAID-IP:8796`
@@ -31,14 +35,14 @@ Beim ersten Öffnen legst du einen Administrator an. Danach ist die Anmeldung n�
 ### 3. Update erzwingen
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-download/main/unraid/install-template.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-import/main/unraid/install-template.sh)
 ```
 
-Dann **Docker → buch-download → Force Update**.
+Dann **Docker → buch-import → Force Update**.
 
 Wenn die Vorlage neue Felder hat: zusätzlich **Edit → Apply**.
 
-Falls Unraid das Image nicht zieht: [Package buch-download](https://github.com/PaulG67/buch-download/pkgs/container/buch-download) → **Package settings → Change visibility → Public**.
+Falls Unraid das Image nicht zieht: [Package buch-import](https://github.com/PaulG67/buch-import/pkgs/container/buch-import) → **Package settings → Change visibility → Public**.
 
 ## Anmeldung und Pocket ID
 
@@ -56,7 +60,7 @@ Für Pocket ID in den Einstellungen:
 3. Issuer, Client-ID und Client-Secret eintragen, zum Beispiel `https://id.example.com`
 4. **Pocket ID verwenden** einschalten
 
-Ein Pocket-ID-Konto kommt nur herein, wenn in Buch-Download ein Benutzer mit gleichem Benutzernamen oder gleicher E-Mail existiert. Beim ersten erfolgreichen OIDC-Login wird die Verbindung gespeichert.
+Ein Pocket-ID-Konto kommt nur herein, wenn in Buch-Import ein Benutzer mit gleichem Benutzernamen oder gleicher E-Mail existiert. Beim ersten erfolgreichen OIDC-Login wird die Verbindung gespeichert.
 
 Im LAN darf der Issuer eine private HTTP-Adresse sein. Sonst HTTPS.
 
@@ -78,7 +82,7 @@ Danach unter **Bücher**:
 - SABnzbd-Kategorie wählen
 - **Auswahl an SABnzbd** übergibt eine NZB oder bei mehreren Büchern ein ZIP
 
-Bereits übergebene Titel lassen sich ausblenden. Der Verlauf zeigt, was an SABnzbd ging.
+Schon übergebene Titel lassen sich ausblenden. Erkennt die App dasselbe Buch erneut, etwa über ISBN oder Autor und Titel, markiert sie es und fragt vor dem erneuten Senden nach. Der Verlauf zeigt, was an SABnzbd ging.
 
 Die App lädt nur NZB-Dateien und übergibt sie an SABnzbd. Den eigentlichen Download macht SABnzbd.
 
@@ -87,7 +91,7 @@ Die App lädt nur NZB-Dateien und übergibt sie an SABnzbd. Den eigentlichen Dow
 | Variable | Bedeutung |
 | --- | --- |
 | `PORT` | Web-Port, Standard `8796` |
-| `CONFIG_DIR` | Einstellungen und Verlauf, Standard `/config` |
+| `CONFIG_DIR` | Einstellungen, Benutzer und Verlauf, Standard `/config` |
 | `INDEXER_URL` | Optional, Startwert für die Indexer-URL |
 | `INDEXER_API_KEY` | Optional, Startwert für den Indexer-Key |
 | `SABNZBD_URL` | Optional, Startwert für SABnzbd |

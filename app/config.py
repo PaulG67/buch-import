@@ -64,7 +64,7 @@ def _read_json(path: Path, fallback: Any) -> Any:
     if not path.is_file():
         return deepcopy(fallback)
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return deepcopy(fallback)
 
@@ -162,32 +162,6 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     data["oidc_client_secret"] = ""
     data["presets"] = INDEXER_PRESETS
     return data
-
-
-def load_history() -> list[dict[str, Any]]:
-    stored = _read_json(history_path(), [])
-    if not isinstance(stored, list):
-        return []
-    return [item for item in stored if isinstance(item, dict)]
-
-
-def save_history(items: list[dict[str, Any]]) -> None:
-    _write_json(history_path(), items[:500])
-
-
-def grabbed_ids() -> set[str]:
-    ids: set[str] = set()
-    for item in load_history():
-        guid = str(item.get("guid") or "")
-        if guid:
-            ids.add(guid)
-    return ids
-
-
-def add_history(entries: list[dict[str, Any]]) -> None:
-    history = load_history()
-    history = entries + history
-    save_history(history)
 
 
 def normalize_url(value: str) -> str:

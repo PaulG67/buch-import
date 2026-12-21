@@ -1,5 +1,5 @@
 ---
-description: Änderungen an Buch-Download immer nach GitHub pushen
+description: Änderungen an Buch-Import immer nach GitHub pushen
 alwaysApply: true
 ---
 
