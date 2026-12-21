@@ -19,6 +19,8 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
       - run: pytest
+        env:
+          CONFIG_DIR: ${{ runner.temp }}/buch-download-config
 
   docker:
     needs: test

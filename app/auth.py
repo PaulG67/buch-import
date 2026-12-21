@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import secrets
+import tempfile
 from pathlib import Path
 
 from flask import jsonify, redirect, request, session, url_for
@@ -27,19 +28,24 @@ def secret_key() -> str:
     env = (os.environ.get("SECRET_KEY") or "").strip()
     if env:
         return env
-    path = config_dir() / "secret.key"
-    if path.is_file():
-        value = path.read_text(encoding="utf-8").strip()
-        if value:
+    for folder in (config_dir(), Path(tempfile.gettempdir()) / "buch-download"):
+        path = folder / "secret.key"
+        try:
+            if path.is_file():
+                value = path.read_text(encoding="utf-8").strip()
+                if value:
+                    return value
+            value = secrets.token_hex(32)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(value, encoding="utf-8")
+            try:
+                path.chmod(0o600)
+            except OSError:
+                pass
             return value
-    value = secrets.token_hex(32)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(value, encoding="utf-8")
-    try:
-        path.chmod(0o600)
-    except OSError:
-        pass
-    return value
+        except OSError:
+            continue
+    return secrets.token_hex(32)
 
 
 def current_user() -> dict | None:
