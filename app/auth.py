@@ -21,6 +21,7 @@ PUBLIC_ENDPOINTS = {
     "oidc_start",
     "oidc_callback",
     "static",
+    "favicon",
 }
 
 

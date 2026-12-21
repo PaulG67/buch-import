@@ -1,8 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Buch-Download">
-  <rect width="64" height="64" rx="14" fill="#1d3b4a"/>
-  <path fill="#f4efe4" d="M16 14h22a4 4 0 0 1 4 4v32a3 3 0 0 0-3-3H16V14z"/>
-  <path fill="#d7c4a3" d="M42 18h6a2 2 0 0 1 2 2v30H42V18z"/>
-  <path fill="#1d3b4a" d="M22 22h14v2H22zm0 6h14v2H22zm0 6h10v2H22z"/>
-  <path fill="#e8b15a" d="M40 40h12l-6 8-6-8z"/>
-  <rect x="44.5" y="34" width="3" height="8" rx="1" fill="#e8b15a"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Buch-Download">
+  <rect width="128" height="128" rx="28" fill="#123844"/>
+  <ellipse cx="62" cy="108" rx="36" ry="5.5" fill="#0b2832" opacity=".55"/>
+  <path fill="#f6f0e4" d="M22 36c17-11 32-8 42 5v63c-13-9-27-11-42-2V36z"/>
+  <path fill="#e7d7b8" d="M106 36c-17-11-32-8-42 5v63c13-9 27-11 42-2V36z"/>
+  <path fill="#d7c39a" d="M22 102c15-8 28-6 42 3v5c-14-8-27-10-42-2v-6z"/>
+  <path fill="#cbb48a" d="M106 102c-15-8-28-6-42 3v5c14-8 27-10 42-2v-6z"/>
+  <rect x="61" y="40" width="6" height="66" rx="2.5" fill="#0e5368"/>
+  <path d="M34 54h20M34 64h20M34 74h13" fill="none" stroke="#c9b48e" stroke-width="3.2" stroke-linecap="round"/>
+  <path d="M74 54h18M74 64h18M74 74h12" fill="none" stroke="#c4ae86" stroke-width="3.2" stroke-linecap="round"/>
+  <path fill="#e8b15a" d="M84 28h14v30l-7-6-7 6V28z"/>
+  <circle cx="96" cy="96" r="22" fill="#e8b15a"/>
+  <path d="M96 84v17" fill="none" stroke="#123844" stroke-width="5.2" stroke-linecap="round"/>
+  <path d="M87.5 94.5 96 103l8.5-8.5" fill="none" stroke="#123844" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

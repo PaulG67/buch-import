@@ -7,6 +7,8 @@ import logging
 import os
 from datetime import datetime, timedelta, timezone
 
+from pathlib import Path
+
 from flask import Flask, Response, jsonify, redirect, render_template, request, send_file, session, url_for
 
 from app.auth import current_user, login_user, logout_user, require_login, secret_key, session_payload
@@ -76,6 +78,11 @@ def create_app() -> Flask:
     @app.before_request
     def _guard():
         return require_login()
+
+    @app.get("/favicon.ico")
+    def favicon():
+        path = Path(app.static_folder or "") / "favicon.ico"
+        return send_file(path, mimetype="image/vnd.microsoft.icon", max_age=86400)
 
     @app.get("/health")
     def health():
