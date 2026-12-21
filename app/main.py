@@ -47,7 +47,9 @@ from app.newznab import (
     download_nzb,
     fetch_caps,
     fetch_cover,
+    isbn_cover_url,
     nzb_filename,
+    resolve_cover_url,
     search_books,
 )
 from app.sabnzbd import SabnzbdError, add_nzbs, categories as sab_categories, ping as sab_ping, zip_nzbs
@@ -398,8 +400,12 @@ def create_app() -> Flask:
             row = mark_known(item, history)
             if hide and row["grabbed"]:
                 continue
-            if row.get("cover") and allowed_cover_url(row["cover"], settings["indexer_url"]):
-                row["cover_proxy"] = "/api/cover?u=" + _quote(row["cover"])
+            cover = resolve_cover_url(row.get("cover") or "", settings["indexer_url"])
+            if not cover:
+                cover = isbn_cover_url(row.get("isbn") or "")
+            row["cover"] = cover
+            if cover and allowed_cover_url(cover, settings["indexer_url"]):
+                row["cover_proxy"] = "/api/cover?u=" + _quote(cover)
             else:
                 row["cover_proxy"] = ""
             items.append(row)
@@ -410,11 +416,11 @@ def create_app() -> Flask:
     @app.get("/api/cover")
     def cover():
         settings = load_settings()
-        url = request.args.get("u") or ""
+        url = resolve_cover_url(request.args.get("u") or "", settings.get("indexer_url") or "")
         if not allowed_cover_url(url, settings.get("indexer_url") or ""):
             return jsonify({"error": "Cover-Adresse nicht erlaubt"}), 400
         try:
-            data, content_type = fetch_cover(url)
+            data, content_type = fetch_cover(url, referer=settings.get("indexer_url") or "")
         except IndexerError:
             return Response(status=404)
         return Response(data, mimetype=content_type or "image/jpeg")

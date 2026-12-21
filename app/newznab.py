@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from urllib.request import Request, urlopen
 
-USER_AGENT = "buch-import/1.2"
+USER_AGENT = "buch-import/1.3"
+COVER_ATTRS = ("coverurl", "cover", "thumbnail", "poster")
+IMG_SRC_RE = re.compile(r"""<img[^>]+src=["']([^"']+)["']""", re.I)
+NO_COVER_RE = re.compile(r"no[-_]?cover|placeholder|default[-_]?cover", re.I)
 ISBN_RE = re.compile(r"^(?:97[89])?\d{9}[\dXx]$")
 LANG_LABELS = {
     "all": "Alle Sprachen",
@@ -285,35 +290,55 @@ def download_nzb(url: str, api_key: str, timeout: int = 45) -> tuple[bytes, str]
     return data, filename
 
 
-def fetch_cover(url: str, timeout: int = 20) -> tuple[bytes, str]:
-    data, headers = _get_bytes(url, timeout=timeout)
-    content_type = headers.get("Content-Type") or "image/jpeg"
-    return data, content_type.split(";")[0].strip()
+def resolve_cover_url(cover_url: str, indexer_url: str) -> str:
+    text = (cover_url or "").strip()
+    if not text or NO_COVER_RE.search(text):
+        return ""
+    if text.startswith("//"):
+        text = "https:" + text
+    base = indexer_url if "://" in (indexer_url or "") else "https://" + (indexer_url or "")
+    if "://" not in text:
+        text = urljoin(base.rstrip("/") + "/", text)
+    return text
+
+
+def isbn_cover_url(isbn: str) -> str:
+    digits = re.sub(r"[^0-9Xx]", "", isbn or "")
+    if len(digits) not in {10, 13}:
+        return ""
+    return f"https://covers.openlibrary.org/b/isbn/{digits}-M.jpg?default=false"
+
+
+def fetch_cover(url: str, timeout: int = 20, referer: str = "") -> tuple[bytes, str]:
+    headers = {"Accept": "image/avif,image/webp,image/*,*/*;q=0.8"}
+    if referer:
+        headers["Referer"] = referer
+    data, response_headers = _get_bytes(url, timeout=timeout, extra_headers=headers)
+    if not _looks_like_image(data):
+        raise IndexerError("Indexer hat kein Cover geliefert")
+    content_type = (response_headers.get("Content-Type") or _image_type(data)).split(";")[0].strip()
+    if not content_type.startswith("image/"):
+        content_type = _image_type(data)
+    return data, content_type
 
 
 def allowed_cover_url(cover_url: str, indexer_url: str) -> bool:
-    if not cover_url:
+    resolved = resolve_cover_url(cover_url, indexer_url)
+    if not resolved:
         return False
-    cover = urlparse(cover_url)
-    indexer = urlparse(indexer_url if "://" in indexer_url else "https://" + indexer_url)
+    cover = urlparse(resolved)
+    indexer = urlparse(indexer_url if "://" in (indexer_url or "") else "https://" + (indexer_url or ""))
     if cover.scheme not in {"http", "https"}:
         return False
     if not cover.hostname:
         return False
     host = cover.hostname.lower()
     indexer_host = (indexer.hostname or "").lower()
-    if host == indexer_host:
+    if host in {indexer_host, "127.0.0.1", "localhost"}:
         return True
     if indexer_host and (host.endswith("." + indexer_host) or indexer_host.endswith("." + host)):
         return True
-    # Viele Indexer legen Cover auf eine eigene CDN-Domain derselben Seite.
-    if indexer_host.count(".") >= 1:
-        base = ".".join(indexer_host.split(".")[-2:])
-        if host == base or host.endswith("." + base):
-            return True
-    if host in {"127.0.0.1", "localhost"}:
-        return True
-    return False
+    return _is_public_host(host)
 
 
 def _run_search(
@@ -391,7 +416,7 @@ def parse_item(item: ET.Element) -> dict[str, Any]:
         "language": attrs.get("language") or "",
         "year": year,
         "pages": attrs.get("pages") or "",
-        "cover": attrs.get("coverurl") or attrs.get("cover") or "",
+        "cover": _cover_from_item(item, attrs),
         "category": _child_text(item, "category") or "",
         "category_ids": category_ids if isinstance(category_ids, list) else [category_ids],
         "size": size,
@@ -510,8 +535,55 @@ def _get_xml(url: str, params: dict[str, str]) -> ET.Element:
         raise IndexerError(f"Indexer-Antwort ist kein XML: {snippet}") from exc
 
 
-def _get_bytes(url: str, timeout: int = 30) -> tuple[bytes, dict[str, str]]:
-    request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
+def _cover_from_item(item: ET.Element, attrs: dict[str, Any]) -> str:
+    for key in COVER_ATTRS:
+        value = str(attrs.get(key) or "").strip()
+        if value:
+            return value
+    description = _child_text(item, "description")
+    match = IMG_SRC_RE.search(description or "")
+    return match.group(1).strip() if match else ""
+
+
+def _looks_like_image(data: bytes) -> bool:
+    return bool(_image_type(data))
+
+
+def _image_type(data: bytes) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:6] in {b"GIF87a", b"GIF89a"}:
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if len(data) >= 12 and data[4:8] == b"ftyp" and data[8:12] in {b"avif", b"avis", b"mif1"}:
+        return "image/avif"
+    return ""
+
+
+def _is_public_host(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    for info in infos:
+        address = info[4][0]
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            return False
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved:
+            return False
+    return True
+
+
+def _get_bytes(url: str, timeout: int = 30, extra_headers: dict[str, str] | None = None) -> tuple[bytes, dict[str, str]]:
+    headers = {"User-Agent": USER_AGENT, "Accept": "*/*"}
+    if extra_headers:
+        headers.update(extra_headers)
+    request = Request(url, headers=headers)
     try:
         with urlopen(request, timeout=timeout) as response:
             headers = {key: value for key, value in response.headers.items()}

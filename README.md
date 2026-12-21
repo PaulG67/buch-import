@@ -73,14 +73,22 @@ In der Web-UI unter **Einstellungen**:
 - SABnzbd-URL und API-Key
 - Standardsprache, zum Beispiel Deutsch
 
-Danach unter **Bücher**:
+Danach unter **Aktuell**:
 
+- die neuesten Bücher vom Indexer
 - Sprache wählen, damit zum Beispiel nur deutsche Bücher erscheinen
-- Liste laden oder nach Autor, Titel oder ISBN suchen
+- ein Buch mit **An SABnzbd** übergeben
+- mehrere Bücher markieren und zusammen übergeben
+
+Unter **Bücher**:
+
+- nach Autor, Titel oder ISBN suchen
 - Sortierung: neu im Indexer oder Erscheinungsdatum
 - Ein oder mehrere Bücher markieren
 - SABnzbd-Kategorie wählen
 - **Auswahl an SABnzbd** übergibt eine NZB oder bei mehreren Büchern ein ZIP
+
+Cover kommen vom Indexer. Fehlt dort ein Bild, versucht die App ein Cover über die ISBN.
 
 Schon übergebene Titel lassen sich ausblenden. Erkennt die App dasselbe Buch erneut, etwa über ISBN oder Autor und Titel, markiert sie es und fragt vor dem erneuten Senden nach. Der Verlauf zeigt, was an SABnzbd ging.
 

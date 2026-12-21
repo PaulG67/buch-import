@@ -2,11 +2,14 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 from app.newznab import (
+    allowed_cover_url,
     categories_for,
     detect_isbn,
     fetch_caps,
     languages_from_categories,
     parse_feed,
+    parse_item,
+    resolve_cover_url,
     search_books,
     sort_items,
 )
@@ -73,6 +76,24 @@ def test_search_uses_isbn_and_german_category(monkeypatch):
     assert seen[-1]["cat"] == "7120"
     assert seen[-1].get("isbn_13") == "9783161484100" or seen[-1].get("q") == "9783161484100"
     assert result["items"][0]["guid"] == "guid-new"
+
+
+def test_cover_urls_from_cdn_and_relative_paths():
+    assert resolve_cover_url("//picbit.io/cover.jpg", "https://treasure-maps.com") == "https://picbit.io/cover.jpg"
+    assert resolve_cover_url("/covers/book.jpg", "https://treasure-maps.com") == "https://treasure-maps.com/covers/book.jpg"
+    assert allowed_cover_url("https://cdn.treasure-maps.com/covers/book.jpg", "https://treasure-maps.com")
+    assert allowed_cover_url("https://picbit.io/cover.jpg", "https://treasure-maps.com")
+    assert allowed_cover_url("https://i.imgur.com/abc.jpg", "https://treasure-maps.com")
+    assert not allowed_cover_url("http://192.168.1.20/secret.jpg", "https://treasure-maps.com")
+    xml = """
+    <item xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+      <title>Test</title>
+      <description><![CDATA[<img src="https://picbit.io/from-desc.jpg" />]]></description>
+      <newznab:attr name="coverurl" value="https://i.imgur.com/from-attr.jpg"/>
+    </item>
+    """
+    item = parse_item(ET.fromstring(xml))
+    assert item["cover"] == "https://i.imgur.com/from-attr.jpg"
 
 
 def test_language_list_from_unlabeled_books():

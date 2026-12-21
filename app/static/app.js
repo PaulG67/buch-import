@@ -1,5 +1,5 @@
 const state = {
-  tab: "books",
+  tab: "current",
   meta: null,
   books: [],
   total: 0,
@@ -22,6 +22,10 @@ document.querySelectorAll(".tabs button").forEach((button) => {
   button.addEventListener("click", () => {
     state.tab = button.dataset.tab;
     document.querySelectorAll(".tabs button").forEach((item) => item.classList.toggle("active", item === button));
+    if (state.tab === "current" || state.tab === "books") {
+      loadBooks(true);
+      return;
+    }
     render();
   });
 });
@@ -120,11 +124,12 @@ async function loadBooks(reset = false) {
   }
   state.loading = true;
   render();
+  const current = state.tab === "current";
   const params = new URLSearchParams({
-    q: state.query,
+    q: current ? "" : state.query,
     language: state.language,
     kind: state.kind,
-    sort: state.sort,
+    sort: current ? "listed" : state.sort,
     hide_grabbed: state.hideGrabbed ? "1" : "0",
     offset: String(state.offset),
     limit: String((state.meta && state.meta.settings && state.meta.settings.page_size) || 50),
@@ -339,7 +344,7 @@ function renderBookRows() {
   return state.books.map((item) => {
     const checked = state.selected.has(item.guid) ? "checked" : "";
     const cover = item.cover_proxy
-      ? `<img class="cover" src="${item.cover_proxy}" alt="" />`
+      ? `<img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" />`
       : `<div class="cover placeholder">Buch</div>`;
     const dateLabel = state.sort === "published"
       ? (item.publishdate ? formatWhen(item.publishdate) : (item.year || formatWhen(item.pubdate)))
@@ -386,7 +391,92 @@ function bindBookEvents() {
     });
     row.querySelector(".grab-one").onclick = () => grabSelected([item]);
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
+    const cover = row.querySelector("img.cover");
+    if (cover) {
+      cover.addEventListener("error", () => {
+        const placeholder = document.createElement("div");
+        placeholder.className = "cover placeholder";
+        placeholder.textContent = "Buch";
+        cover.replaceWith(placeholder);
+      });
+    }
   });
+}
+
+function renderCurrent() {
+  const languages = (state.meta && state.meta.languages) || [{ id: "de", name: "Deutsch" }];
+  const categories = (state.meta && state.meta.categories) || [];
+  const settings = (state.meta && state.meta.settings) || {};
+  const missing = [];
+  if (!settings.indexer_api_key_set) missing.push("Indexer-API-Key");
+  if (!settings.sabnzbd_api_key_set) missing.push("SABnzbd-API-Key");
+
+  appEl.innerHTML = `
+    ${missing.length ? `<p class="hint">Bitte zuerst ${missing.join(" und ")} in den Einstellungen hinterlegen.</p>` : ""}
+    <div class="card">
+      <div class="filters">
+        <label>Sprache
+          <select id="language">${languages.map((item) => `<option value="${item.id}" ${item.id === state.language ? "selected" : ""}>${escapeHtml(item.name)}</option>`).join("")}</select>
+        </label>
+        <label>Art
+          <select id="kind">
+            <option value="ebook" ${state.kind === "ebook" ? "selected" : ""}>Ebook</option>
+            <option value="mags" ${state.kind === "mags" ? "selected" : ""}>Magazine</option>
+            <option value="comics" ${state.kind === "comics" ? "selected" : ""}>Comics</option>
+            <option value="all" ${state.kind === "all" ? "selected" : ""}>Alle Bücher</option>
+          </select>
+        </label>
+        <label>SABnzbd-Kategorie
+          <select id="category">
+            <option value="">Standard</option>
+            ${categories.map((item) => `<option value="${escapeHtml(item)}" ${item === state.category ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+          </select>
+        </label>
+        <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Schon geladene ausblenden</label>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="grab-btn">Auswahl an SABnzbd</button>
+        <button type="button" id="nzb-btn">NZB / ZIP speichern</button>
+        <span class="hint">${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}</span>
+      </div>
+    </div>
+    <div class="book-list" id="book-list">
+      ${state.loading ? `<p class="empty">Lade aktuelle Bücher…</p>` : renderBookRows()}
+    </div>
+    <div class="pager" style="margin-top:.8rem">
+      <button type="button" id="prev-btn" ${state.offset <= 0 ? "disabled" : ""}>Zurück</button>
+      <button type="button" id="next-btn" ${state.books.length === 0 ? "disabled" : ""}>Weitere</button>
+    </div>
+  `;
+
+  document.getElementById("language").onchange = (event) => {
+    state.language = event.target.value;
+    loadBooks(true);
+  };
+  document.getElementById("kind").onchange = (event) => {
+    state.kind = event.target.value;
+    loadBooks(true);
+  };
+  document.getElementById("category").onchange = (event) => {
+    state.category = event.target.value;
+  };
+  document.getElementById("hide-grabbed").onchange = (event) => {
+    state.hideGrabbed = event.target.checked;
+    loadBooks(true);
+  };
+  document.getElementById("grab-btn").onclick = () => grabSelected();
+  document.getElementById("nzb-btn").onclick = () => downloadSelected();
+  document.getElementById("prev-btn").onclick = () => {
+    const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
+    state.offset = Math.max(0, state.offset - limit);
+    loadBooks(false);
+  };
+  document.getElementById("next-btn").onclick = () => {
+    const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
+    state.offset += limit;
+    loadBooks(false);
+  };
+  bindBookEvents();
 }
 
 function renderSettings() {
@@ -684,7 +774,8 @@ function render() {
     }
     renderUsers();
   } else if (state.tab === "history") renderHistory();
-  else renderBooks();
+  else if (state.tab === "books") renderBooks();
+  else renderCurrent();
 }
 
 function escapeHtml(value) {
@@ -698,6 +789,7 @@ function escapeHtml(value) {
 (async function init() {
   try {
     await loadMeta();
+    document.querySelectorAll(".tabs button").forEach((item) => item.classList.toggle("active", item.dataset.tab === state.tab));
     render();
     if (state.meta.settings && state.meta.settings.indexer_api_key_set) {
       await loadBooks(true);
