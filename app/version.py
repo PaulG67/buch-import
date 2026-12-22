@@ -1,3 +1,3 @@
 """Sichtbare App-Version. Steigt, wenn sich die Oberfläche oder die Übergabe ändert."""
 
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"

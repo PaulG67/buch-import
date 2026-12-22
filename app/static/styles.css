@@ -145,6 +145,15 @@ button:disabled { opacity: .55; cursor: default; }
   text-align: center;
   padding: .2rem;
 }
+.cover.placeholder.searching {
+  color: var(--accent);
+  animation: cover-pulse 1.2s ease-in-out infinite;
+}
+.cover.placeholder.missing { font-size: .62rem; }
+@keyframes cover-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
 .book h2 { margin: 0 0 .25rem; font-size: 1rem; line-height: 1.3; }
 .meta { color: var(--muted); font-size: .84rem; display: flex; gap: .55rem; flex-wrap: wrap; }
 .tags { display: flex; gap: .3rem; flex-wrap: wrap; margin-top: .3rem; }

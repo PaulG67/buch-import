@@ -400,15 +400,19 @@ function bindBookEvents() {
     if (cover) {
       cover.addEventListener("error", () => {
         if (item && item.cover_fallback && wrap) {
-          showCoverPlaceholder(wrap);
           wrap.dataset.fallback = item.cover_fallback;
+          wrap.dataset.queued = "";
+          setCoverStatus(wrap, "search");
           enqueueFallbackCover(wrap);
           return;
         }
-        const placeholder = document.createElement("div");
-        placeholder.className = "cover placeholder";
-        placeholder.textContent = "Buch";
-        (wrap || cover).replaceWith(placeholder);
+        if (wrap) setCoverStatus(wrap, "missing");
+        else {
+          const placeholder = document.createElement("div");
+          placeholder.className = "cover placeholder missing";
+          placeholder.textContent = "Kein Cover";
+          cover.replaceWith(placeholder);
+        }
       });
       bindCoverPreview(wrap);
     } else if (wrap && wrap.dataset.fallback) {
@@ -422,16 +426,17 @@ function coverMarkup(item) {
     return `<span class="cover-wrap"><img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" decoding="async" /><img class="cover-preview" alt="" /></span>`;
   }
   if (item.cover_fallback) {
-    return `<span class="cover-wrap" data-fallback="${escapeHtml(item.cover_fallback)}"><div class="cover placeholder">Buch</div><img class="cover-preview" alt="" /></span>`;
+    return `<span class="cover-wrap" data-fallback="${escapeHtml(item.cover_fallback)}"><div class="cover placeholder searching">Suche…</div><img class="cover-preview" alt="" /></span>`;
   }
-  return `<div class="cover placeholder">Buch</div>`;
+  return `<div class="cover placeholder missing">Kein Cover</div>`;
 }
 
-function showCoverPlaceholder(wrap) {
+function setCoverStatus(wrap, status) {
+  if (!wrap) return;
   const current = wrap.querySelector("img.cover, .cover.placeholder");
   const placeholder = document.createElement("div");
-  placeholder.className = "cover placeholder";
-  placeholder.textContent = "Buch";
+  placeholder.className = `cover placeholder ${status === "search" ? "searching" : "missing"}`;
+  placeholder.textContent = status === "search" ? "Suche…" : "Kein Cover";
   if (current) current.replaceWith(placeholder);
   else wrap.prepend(placeholder);
 }
@@ -444,10 +449,7 @@ function applyLoadedCover(wrap, src) {
   img.decoding = "async";
   img.src = src;
   img.addEventListener("error", () => {
-    const placeholder = document.createElement("div");
-    placeholder.className = "cover placeholder";
-    placeholder.textContent = "Buch";
-    wrap.replaceWith(placeholder);
+    setCoverStatus(wrap, "missing");
   });
   if (current) current.replaceWith(img);
   else wrap.prepend(img);
@@ -474,21 +476,42 @@ function pumpFallbackQueue() {
   }
 }
 
-function loadFallbackCover(wrap, generation) {
+async function loadFallbackCover(wrap, generation) {
   const src = wrap.dataset.fallback;
-  if (!src) return Promise.resolve();
-  return new Promise((resolve) => {
-    const probe = new Image();
-    probe.onload = () => {
-      if (generation === bookListGeneration && wrap.isConnected) applyLoadedCover(wrap, src);
-      resolve();
-    };
-    probe.onerror = () => {
-      if (generation === bookListGeneration && wrap.isConnected) wrap.removeAttribute("data-fallback");
-      resolve();
-    };
-    probe.src = src;
-  });
+  if (!src) return;
+  if (generation === bookListGeneration && wrap.isConnected) setCoverStatus(wrap, "search");
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const response = await fetch(src, { credentials: "same-origin", signal: controller.signal });
+    if (generation !== bookListGeneration || !wrap.isConnected) return;
+    if (response.status === 503) {
+      wrap.dataset.queued = "";
+      setTimeout(() => {
+        if (generation === bookListGeneration && wrap.isConnected) enqueueFallbackCover(wrap);
+      }, 800);
+      return;
+    }
+    if (!response.ok) {
+      wrap.removeAttribute("data-fallback");
+      setCoverStatus(wrap, "missing");
+      return;
+    }
+    const blob = await response.blob();
+    if (!blob.type.startsWith("image/")) {
+      wrap.removeAttribute("data-fallback");
+      setCoverStatus(wrap, "missing");
+      return;
+    }
+    applyLoadedCover(wrap, URL.createObjectURL(blob));
+  } catch (_error) {
+    if (generation === bookListGeneration && wrap.isConnected) {
+      wrap.removeAttribute("data-fallback");
+      setCoverStatus(wrap, "missing");
+    }
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function bindCoverPreview(wrap) {
