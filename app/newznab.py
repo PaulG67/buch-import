@@ -14,9 +14,10 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from urllib.request import Request, urlopen
 
 USER_AGENT = "buch-import/1.3"
-COVER_ATTRS = ("coverurl", "cover", "thumbnail", "poster")
-IMG_SRC_RE = re.compile(r"""<img[^>]+src=["']([^"']+)["']""", re.I)
+COVER_ATTRS = ("coverurl", "cover", "thumbnail", "thumb", "image", "artwork")
+IMG_SRC_RE = re.compile(r"""(?:<img[^>]+src|url)\s*=\s*["']([^"']+)["']""", re.I)
 NO_COVER_RE = re.compile(r"no[-_]?cover|placeholder|default[-_]?cover", re.I)
+COVER_REF_RE = re.compile(r"^(?:https?:)?//|^/|\.(?:jpe?g|png|gif|webp|avif)(?:\?|$)", re.I)
 ISBN_RE = re.compile(r"^(?:97[89])?\d{9}[\dXx]$")
 LANG_LABELS = {
     "all": "Alle Sprachen",
@@ -241,6 +242,18 @@ def search_books(
             continue
         if parsed["items"] or not query:
             break
+    if parsed["items"] and used.get("t") == "book" and not any(item.get("cover") for item in parsed["items"]):
+        try:
+            fallback = dict(used)
+            fallback["t"] = "search"
+            fallback.pop("author", None)
+            fallback.pop("title", None)
+            searched = _run_search(base_url, api_key, fallback, cats, offset, limit)
+            parsed["items"] = _merge_covers(parsed["items"], searched.get("items") or [])
+        except IndexerError:
+            pass
+    if parsed["items"]:
+        parsed["items"] = _fill_missing_covers(base_url, api_key, parsed["items"])
     if last_error and not parsed["items"] and query:
         # Letzte leere Antwort ist in Ordnung, ausser alle Versuche sind fehlgeschlagen.
         if last_error and used is attempts[-1] and not parsed["items"]:
@@ -292,7 +305,7 @@ def download_nzb(url: str, api_key: str, timeout: int = 45) -> tuple[bytes, str]
 
 def resolve_cover_url(cover_url: str, indexer_url: str) -> str:
     text = (cover_url or "").strip()
-    if not text or NO_COVER_RE.search(text):
+    if not text or NO_COVER_RE.search(text) or not _looks_like_cover_ref(text):
         return ""
     if text.startswith("//"):
         text = "https:" + text
@@ -538,11 +551,106 @@ def _get_xml(url: str, params: dict[str, str]) -> ET.Element:
 def _cover_from_item(item: ET.Element, attrs: dict[str, Any]) -> str:
     for key in COVER_ATTRS:
         value = str(attrs.get(key) or "").strip()
-        if value:
+        if _looks_like_cover_ref(value):
             return value
-    description = _child_text(item, "description")
-    match = IMG_SRC_RE.search(description or "")
-    return match.group(1).strip() if match else ""
+    poster = str(attrs.get("poster") or "").strip()
+    if _looks_like_cover_ref(poster):
+        return poster
+    for child in item.iter():
+        tag = _local(child.tag)
+        if tag in {"thumbnail", "content"}:
+            value = (child.attrib.get("url") or child.attrib.get("href") or "").strip()
+            medium = (child.attrib.get("medium") or child.attrib.get("type") or "").lower()
+            if value and (tag == "thumbnail" or medium.startswith("image") or _looks_like_cover_ref(value)):
+                return value
+        if tag == "img":
+            value = (child.attrib.get("src") or "").strip()
+            if value:
+                return value
+    for name in ("description", "comments"):
+        html = _inner_html(_first(item, name))
+        match = IMG_SRC_RE.search(html)
+        if match:
+            return match.group(1).strip()
+        text_match = re.search(r"https?://[^\s\"'<>]+?\.(?:jpe?g|png|gif|webp|avif)(?:\?[^\s\"'<>]*)?", html, re.I)
+        if text_match:
+            return text_match.group(0)
+    return ""
+
+
+def _looks_like_cover_ref(value: str) -> bool:
+    text = (value or "").strip()
+    if not text or " " in text:
+        return False
+    if "@" in text and "://" not in text and not text.startswith("//"):
+        return False
+    return bool(COVER_REF_RE.search(text))
+
+
+def _inner_html(element: ET.Element | None) -> str:
+    if element is None:
+        return ""
+    parts = [element.text or ""]
+    for child in list(element):
+        parts.append(ET.tostring(child, encoding="unicode"))
+        parts.append(child.tail or "")
+    return "".join(parts)
+
+
+def _merge_covers(items: list[dict[str, Any]], extras: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    covers = {item.get("guid"): item.get("cover") for item in extras if item.get("guid") and item.get("cover")}
+    merged = []
+    for item in items:
+        row = dict(item)
+        if not row.get("cover") and covers.get(row.get("guid")):
+            row["cover"] = covers[row["guid"]]
+        merged.append(row)
+    if not any(item.get("cover") for item in merged) and any(item.get("cover") for item in extras):
+        return extras
+    return merged
+
+
+def _fill_missing_covers(base_url: str, api_key: str, items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    missing = [item for item in items if not item.get("cover") and item.get("guid")]
+    if not missing:
+        return items
+    first_guid = str(missing[0].get("guid") or "")
+    first_cover = _cover_from_details(base_url, api_key, first_guid)
+    if not first_cover:
+        return items
+    details_by_guid = {first_guid: first_cover}
+    for item in missing[1:]:
+        guid = str(item.get("guid") or "")
+        if not guid or guid in details_by_guid:
+            continue
+        cover = _cover_from_details(base_url, api_key, guid)
+        if cover:
+            details_by_guid[guid] = cover
+    filled = []
+    for item in items:
+        row = dict(item)
+        if not row.get("cover"):
+            row["cover"] = details_by_guid.get(str(row.get("guid") or ""), "")
+        filled.append(row)
+    return filled
+
+
+def _cover_from_details(base_url: str, api_key: str, guid: str) -> str:
+    params = {"t": "details", "apikey": api_key, "extended": "1", "id": guid, "guid": guid}
+    try:
+        root = _get_xml(api_url(base_url), params)
+        _raise_if_error(root)
+    except IndexerError:
+        return ""
+    parsed = parse_feed(root)
+    for item in parsed.get("items") or []:
+        if item.get("cover"):
+            return str(item["cover"])
+    channel = _first(root, "channel")
+    item = _first(channel if channel is not None else root, "item")
+    if item is None:
+        return ""
+    return _cover_from_item(item, _attrs(item))
 
 
 def _looks_like_image(data: bytes) -> bool:

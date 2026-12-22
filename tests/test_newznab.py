@@ -73,8 +73,10 @@ def test_search_uses_isbn_and_german_category(monkeypatch):
         sort="listed",
     )
     assert result["isbn"] == "9783161484100"
-    assert seen[-1]["cat"] == "7120"
-    assert seen[-1].get("isbn_13") == "9783161484100" or seen[-1].get("q") == "9783161484100"
+    book_calls = [params for params in seen if params.get("t") == "book"]
+    assert book_calls
+    assert book_calls[0]["cat"] == "7120"
+    assert book_calls[0].get("isbn_13") == "9783161484100" or book_calls[0].get("q") == "9783161484100"
     assert result["items"][0]["guid"] == "guid-new"
 
 
@@ -94,6 +96,83 @@ def test_cover_urls_from_cdn_and_relative_paths():
     """
     item = parse_item(ET.fromstring(xml))
     assert item["cover"] == "https://i.imgur.com/from-attr.jpg"
+
+
+def test_magazine_and_comic_covers_from_indexer_fields():
+    magazine = parse_item(ET.fromstring("""
+    <item xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/" xmlns:media="http://search.yahoo.com/mrss/">
+      <title>Magazin 12 German</title>
+      <description><![CDATA[Cover: <img src="https://cdn.treasure-maps.com/covers/mag.jpg" />]]></description>
+      <newznab:attr name="poster" value="poster@usenet"/>
+    </item>
+    """))
+    comic = parse_item(ET.fromstring("""
+    <item xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/" xmlns:media="http://search.yahoo.com/mrss/">
+      <title>Comic 01 German</title>
+      <media:thumbnail url="https://picbit.io/comic.jpg"/>
+      <newznab:attr name="poster" value="poster@usenet"/>
+    </item>
+    """))
+    nested = parse_item(ET.fromstring("""
+    <item>
+      <title>Comic 02</title>
+      <description><img src="https://i.imgur.com/nested.jpg"/></description>
+    </item>
+    """))
+    assert magazine["cover"] == "https://cdn.treasure-maps.com/covers/mag.jpg"
+    assert comic["cover"] == "https://picbit.io/comic.jpg"
+    assert nested["cover"] == "https://i.imgur.com/nested.jpg"
+    assert resolve_cover_url("poster@usenet", "https://treasure-maps.com") == ""
+
+
+def test_magazine_search_uses_search_covers_when_book_search_has_none(monkeypatch):
+    caps_xml = ET.fromstring((FIXTURES / "caps.xml").read_bytes())
+    empty_cover = ET.fromstring("""
+    <rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+      <channel>
+        <item>
+          <title>Magazin 12 German</title>
+          <guid>guid-mag</guid>
+          <newznab:attr name="category" value="7110"/>
+          <newznab:attr name="poster" value="poster@usenet"/>
+          <newznab:attr name="language" value="German"/>
+        </item>
+      </channel>
+    </rss>
+    """)
+    with_cover = ET.fromstring("""
+    <rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+      <channel>
+        <item>
+          <title>Magazin 12 German</title>
+          <guid>guid-mag</guid>
+          <newznab:attr name="category" value="7110"/>
+          <newznab:attr name="coverurl" value="https://cdn.treasure-maps.com/covers/mag.jpg"/>
+          <newznab:attr name="language" value="German"/>
+        </item>
+      </channel>
+    </rss>
+    """)
+
+    def fake_xml(url, params):
+        if params.get("t") == "caps":
+            return caps_xml
+        if params.get("t") == "search":
+            return with_cover
+        return empty_cover
+
+    monkeypatch.setattr("app.newznab._get_xml", fake_xml)
+    caps = fetch_caps("https://treasure-maps.com", "key")
+    result = search_books(
+        "https://treasure-maps.com",
+        "key",
+        caps,
+        query="",
+        language="de",
+        kind="mags",
+        sort="listed",
+    )
+    assert result["items"][0]["cover"] == "https://cdn.treasure-maps.com/covers/mag.jpg"
 
 
 def test_language_list_from_unlabeled_books():
