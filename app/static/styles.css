@@ -35,6 +35,7 @@ button { cursor: pointer; }
 .logout-form { margin-left: auto; }
 .user-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .user-table th, .user-table td { text-align: left; padding: .55rem .4rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+.user-table td.actions { justify-content: flex-end; }
 header { display: flex; gap: .9rem; align-items: center; margin-bottom: 1rem; }
 header img { width: 48px; height: 48px; border-radius: 12px; }
 header h1 { margin: 0; font-size: 1.55rem; letter-spacing: -.02em; }

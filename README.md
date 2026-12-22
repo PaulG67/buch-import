@@ -52,6 +52,8 @@ Die App hat eine eigene Benutzerverwaltung.
 - Unter **Benutzer** weitere Konten anlegen
 - Pro Benutzer wählen, ob die Anmeldung mit Benutzername und Passwort erlaubt ist
 - Wenn das Passwort aus ist, geht nur noch Pocket ID
+- Als Administrator unter **Benutzer** ein vergessenes Passwort neu setzen
+- Jeder Benutzer ändert das eigene Passwort unter **Profil**
 
 Für Pocket ID in den Einstellungen:
 

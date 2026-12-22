@@ -34,11 +34,13 @@ from app.oidc import (
 from app.users import (
     authenticate,
     bind_oidc,
+    change_own_password,
     create_user,
     delete_user,
     find_for_oidc,
     load_users,
     public_user,
+    reset_password,
     update_user,
     users_exist,
 )
@@ -262,6 +264,36 @@ def create_app() -> Flask:
         actor = current_user() or {}
         try:
             user = update_user(user_id, payload, actor_id=str(actor.get("id") or ""))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(public_user(user))
+
+    @app.post("/api/users/<user_id>/password")
+    def api_users_password(user_id: str):
+        payload = request.get_json(silent=True) or {}
+        actor = current_user() or {}
+        try:
+            user = reset_password(
+                user_id,
+                str(payload.get("password") or ""),
+                actor_id=str(actor.get("id") or ""),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(public_user(user))
+
+    @app.post("/api/profile/password")
+    def api_profile_password():
+        actor = current_user()
+        if not actor:
+            return jsonify({"error": "Bitte anmelden", "login": True}), 401
+        payload = request.get_json(silent=True) or {}
+        try:
+            user = change_own_password(
+                str(actor.get("id") or ""),
+                str(payload.get("current_password") or ""),
+                str(payload.get("password") or ""),
+            )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         return jsonify(public_user(user))

@@ -69,6 +69,44 @@ def test_password_login_can_be_disabled(tmp_path, monkeypatch):
     assert ok.status_code in {302, 303}
 
 
+def test_admin_resets_password_and_user_changes_own(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    created = client.post(
+        "/api/users",
+        json={
+            "username": "lesen",
+            "password": "geheim123",
+            "allow_password": True,
+        },
+    )
+    assert created.status_code == 200
+    user_id = created.get_json()["id"]
+    reset = client.post(f"/api/users/{user_id}/password", json={"password": "neuespass"})
+    assert reset.status_code == 200
+    assert reset.get_json()["allow_password"] is True
+    client.post("/logout")
+    login = client.post("/login", data={"username": "lesen", "password": "neuespass"}, follow_redirects=False)
+    assert login.status_code in {302, 303}
+    denied = client.post("/api/users/" + user_id + "/password", json={"password": "anderespass"})
+    assert denied.status_code == 403
+    changed = client.post(
+        "/api/profile/password",
+        json={"current_password": "neuespass", "password": "anderespass"},
+    )
+    assert changed.status_code == 200
+    wrong = client.post(
+        "/api/profile/password",
+        json={"current_password": "falsch", "password": "nochmalpass"},
+    )
+    assert wrong.status_code == 400
+    client.post("/logout")
+    again = client.post("/login", data={"username": "lesen", "password": "anderespass"}, follow_redirects=False)
+    assert again.status_code in {302, 303}
+
+
 def test_books_list_returns_indexer_covers_without_title_lookup(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     app = create_app()

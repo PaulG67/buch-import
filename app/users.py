@@ -156,6 +156,31 @@ def update_user(user_id: str, payload: dict[str, Any], *, actor_id: str) -> dict
     return target
 
 
+def reset_password(user_id: str, password: str, *, actor_id: str) -> dict[str, Any]:
+    _check_password(password)
+    return update_user(
+        user_id,
+        {"password": password, "allow_password": True},
+        actor_id=actor_id,
+    )
+
+
+def change_own_password(user_id: str, current_password: str, new_password: str) -> dict[str, Any]:
+    users = load_users()
+    target = next((user for user in users if user.get("id") == user_id), None)
+    if target is None or not target.get("enabled", True):
+        raise ValueError("Benutzer nicht gefunden")
+    stored = str(target.get("password_hash") or "")
+    if not stored or not check_password_hash(stored, current_password or ""):
+        raise ValueError("Das aktuelle Passwort stimmt nicht")
+    if (current_password or "") == (new_password or ""):
+        raise ValueError("Das neue Passwort muss sich vom bisherigen unterscheiden")
+    _check_password(new_password)
+    target["password_hash"] = generate_password_hash(new_password)
+    save_users(users)
+    return target
+
+
 def delete_user(user_id: str, *, actor_id: str) -> None:
     if user_id == actor_id:
         raise ValueError("Du kannst dich nicht selbst löschen")

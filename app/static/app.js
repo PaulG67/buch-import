@@ -766,6 +766,18 @@ async function renderUsers() {
             <button type="button" class="primary" id="create-user">Anlegen</button>
           </div>
         </section>
+        <section class="card hidden" id="reset-panel">
+          <h2>Neues Passwort</h2>
+          <p class="hint" id="reset-hint"></p>
+          <div class="user-form row">
+            <label>Passwort<input id="reset-password" type="password" minlength="8" autocomplete="new-password" /></label>
+            <label>Wiederholen<input id="reset-password-2" type="password" minlength="8" autocomplete="new-password" /></label>
+          </div>
+          <div class="actions" style="margin-top:.8rem">
+            <button type="button" class="primary" id="reset-save">Speichern</button>
+            <button type="button" id="reset-cancel">Abbrechen</button>
+          </div>
+        </section>
         <section class="card">
           <h2>Vorhandene Benutzer</h2>
           <table class="user-table">
@@ -784,6 +796,7 @@ async function renderUsers() {
                   </td>
                   <td class="actions">
                     <button type="button" class="toggle-password">${item.allow_password ? "Passwort aus" : "Passwort an"}</button>
+                    <button type="button" class="reset-password">Neues Passwort</button>
                     <button type="button" class="toggle-enabled">${item.enabled ? "Sperren" : "Freigeben"}</button>
                     <button type="button" class="danger delete-user">Löschen</button>
                   </td>
@@ -813,9 +826,41 @@ async function renderUsers() {
         flash(error.message);
       }
     };
+    let resetUserId = "";
+    const resetPanel = document.getElementById("reset-panel");
+    document.getElementById("reset-cancel").onclick = () => {
+      resetUserId = "";
+      resetPanel.classList.add("hidden");
+    };
+    document.getElementById("reset-save").onclick = async () => {
+      const password = document.getElementById("reset-password").value;
+      const again = document.getElementById("reset-password-2").value;
+      if (password !== again) {
+        flash("Die Passwörter stimmen nicht überein.");
+        return;
+      }
+      try {
+        await api(`/api/users/${resetUserId}/password`, {
+          method: "POST",
+          body: JSON.stringify({ password }),
+        });
+        flash("Neues Passwort gespeichert. Die Passwort-Anmeldung ist eingeschaltet.", true);
+        renderUsers();
+      } catch (error) {
+        flash(error.message);
+      }
+    };
     document.querySelectorAll(".user-table tr[data-id]").forEach((row) => {
       const id = row.dataset.id;
       const item = items.find((entry) => entry.id === id);
+      row.querySelector(".reset-password").onclick = () => {
+        resetUserId = id;
+        document.getElementById("reset-hint").textContent = `Neues Passwort für ${item.display_name || item.username}. Mindestens 8 Zeichen. Die Person kann es danach unter Profil ändern.`;
+        document.getElementById("reset-password").value = "";
+        document.getElementById("reset-password-2").value = "";
+        resetPanel.classList.remove("hidden");
+        document.getElementById("reset-password").focus();
+      };
       row.querySelector(".toggle-password").onclick = async () => {
         try {
           const payload = { allow_password: !item.allow_password };
@@ -851,6 +896,53 @@ async function renderUsers() {
   } catch (error) {
     flash(error.message);
   }
+}
+
+function renderProfile() {
+  const user = (state.meta && state.meta.user) || {};
+  const canChange = Boolean(user.password_set);
+  appEl.innerHTML = `
+    <div class="settings-stack">
+      <section class="card">
+        <h2>Profil</h2>
+        <p class="hint">${escapeHtml(user.display_name || user.username || "")} · ${escapeHtml(user.username || "")}${user.email ? " · " + escapeHtml(user.email) : ""}</p>
+        ${user.allow_password ? "" : `<p class="hint">Die Passwort-Anmeldung ist für dieses Konto ausgeschaltet. Ein Administrator kann sie einschalten.</p>`}
+        ${canChange ? `
+          <div class="user-form row">
+            <label>Aktuelles Passwort<input id="profile-current" type="password" autocomplete="current-password" /></label>
+            <label>Neues Passwort<input id="profile-password" type="password" minlength="8" autocomplete="new-password" /></label>
+            <label>Wiederholen<input id="profile-password-2" type="password" minlength="8" autocomplete="new-password" /></label>
+          </div>
+          <div class="actions" style="margin-top:.8rem">
+            <button type="button" class="primary" id="profile-save">Passwort ändern</button>
+          </div>
+        ` : `<p class="hint">Für dieses Konto ist kein Passwort hinterlegt. Ein Administrator kann eines setzen.</p>`}
+      </section>
+    </div>
+  `;
+  const save = document.getElementById("profile-save");
+  if (!save) return;
+  save.onclick = async () => {
+    const current = document.getElementById("profile-current").value;
+    const password = document.getElementById("profile-password").value;
+    const again = document.getElementById("profile-password-2").value;
+    if (password !== again) {
+      flash("Die Passwörter stimmen nicht überein.");
+      return;
+    }
+    try {
+      await api("/api/profile/password", {
+        method: "POST",
+        body: JSON.stringify({ current_password: current, password }),
+      });
+      document.getElementById("profile-current").value = "";
+      document.getElementById("profile-password").value = "";
+      document.getElementById("profile-password-2").value = "";
+      flash("Passwort geändert.", true);
+    } catch (error) {
+      flash(error.message);
+    }
+  };
 }
 
 async function renderHistory() {
@@ -893,6 +985,7 @@ function render() {
     }
     renderUsers();
   } else if (state.tab === "history") renderHistory();
+  else if (state.tab === "profile") renderProfile();
   else if (state.tab === "books") renderBooks();
   else renderCurrent();
 }
