@@ -88,7 +88,7 @@ Unter **Bücher**:
 - SABnzbd-Kategorie wählen
 - **Auswahl an SABnzbd** übergibt eine NZB oder bei mehreren Büchern ein ZIP
 
-Cover kommen vom Indexer, auch bei Magazinen und Comics. Fehlt dort ein Bild, versucht die App ein Cover über die ISBN. Mit der Maus über einem Cover wird es vergrössert angezeigt.
+Cover kommen vom Indexer. Fehlt dort ein Bild, versucht die App ein Cover über die ISBN und bei Magazinen, Zeitungen und Comics über den Titel. Mit der Maus über einem Cover wird es vergrössert angezeigt.
 
 Schon übergebene Titel lassen sich ausblenden. Erkennt die App dasselbe Buch erneut, etwa über ISBN oder Autor und Titel, markiert sie es und fragt vor dem erneuten Senden nach. Der Verlauf zeigt, was an SABnzbd ging.
 

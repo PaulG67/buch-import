@@ -41,6 +41,7 @@ from app.users import (
     update_user,
     users_exist,
 )
+from app.covers import lookup_publication_cover
 from app.newznab import (
     IndexerError,
     allowed_cover_url,
@@ -406,6 +407,8 @@ def create_app() -> Flask:
             row["cover"] = cover
             if cover and allowed_cover_url(cover, settings["indexer_url"]):
                 row["cover_proxy"] = "/api/cover?u=" + _quote(cover)
+            elif row.get("title"):
+                row["cover_proxy"] = "/api/cover?t=" + _quote(row.get("title") or "")
             else:
                 row["cover_proxy"] = ""
             items.append(row)
@@ -416,11 +419,18 @@ def create_app() -> Flask:
     @app.get("/api/cover")
     def cover():
         settings = load_settings()
-        url = resolve_cover_url(request.args.get("u") or "", settings.get("indexer_url") or "")
-        if not allowed_cover_url(url, settings.get("indexer_url") or ""):
+        indexer_url = settings.get("indexer_url") or ""
+        url = resolve_cover_url(request.args.get("u") or "", indexer_url)
+        if not url:
+            url = lookup_publication_cover(request.args.get("t") or "")
+        if not allowed_cover_url(url, indexer_url):
             return jsonify({"error": "Cover-Adresse nicht erlaubt"}), 400
+        referer = indexer_url
+        if url and indexer_url and indexer_url.split("/")[2:3] != url.split("/")[2:3]:
+            host = url.split("/")[2] if "://" in url else ""
+            referer = f"https://{host}/" if host else indexer_url
         try:
-            data, content_type = fetch_cover(url, referer=settings.get("indexer_url") or "")
+            data, content_type = fetch_cover(url, referer=referer)
         except IndexerError:
             return Response(status=404)
         return Response(data, mimetype=content_type or "image/jpeg")
