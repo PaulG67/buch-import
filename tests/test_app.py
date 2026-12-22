@@ -67,3 +67,54 @@ def test_password_login_can_be_disabled(tmp_path, monkeypatch):
     assert "Pocket ID" in denied.get_data(as_text=True)
     ok = client.post("/login", data={"username": "admin", "password": "geheim123"}, follow_redirects=False)
     assert ok.status_code in {302, 303}
+
+
+def test_books_list_returns_indexer_covers_without_title_lookup(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    saved = client.post(
+        "/api/settings",
+        json={
+            "indexer_preset": "treasure-maps",
+            "indexer_api_key": "secret-key",
+            "sabnzbd_url": "http://127.0.0.1:8080",
+            "sabnzbd_api_key": "sab-key",
+            "language": "de",
+        },
+    )
+    assert saved.status_code == 200
+
+    def fake_search(*_args, **_kwargs):
+        return {
+            "items": [
+                {
+                    "guid": "ebook-1",
+                    "title": "Beispielbuch",
+                    "cover": "https://picbit.io/book.jpg",
+                    "isbn": "",
+                },
+                {
+                    "guid": "mag-1",
+                    "title": "Magazin 12 German",
+                    "cover": "",
+                    "isbn": "",
+                },
+            ],
+            "total": 2,
+            "offset": 0,
+            "limit": 50,
+        }
+
+    monkeypatch.setattr("app.main._caps", lambda _settings: {"max_limit": 100})
+    monkeypatch.setattr("app.main.search_books", fake_search)
+    response = client.get("/api/books?hide_grabbed=0")
+    assert response.status_code == 200
+    items = response.get_json()["items"]
+    assert items[0]["cover_proxy"].startswith("/api/cover?u=")
+    assert "picbit.io" in items[0]["cover_proxy"]
+    assert items[0]["cover_fallback"].startswith("/api/cover?t=")
+    assert items[1]["cover_proxy"] == ""
+    assert items[1]["cover_fallback"].startswith("/api/cover?t=")
+    assert "Magazin" in items[1]["cover_fallback"]

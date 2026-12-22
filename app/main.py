@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
 from datetime import datetime, timedelta, timezone
 
 from pathlib import Path
@@ -58,6 +59,7 @@ from app.version import APP_VERSION
 
 logger = logging.getLogger("buch-import")
 _CAPS_CACHE: dict[str, dict] = {}
+_TITLE_COVER_SLOTS = threading.BoundedSemaphore(2)
 
 
 def create_app() -> Flask:
@@ -405,12 +407,12 @@ def create_app() -> Flask:
             if not cover:
                 cover = isbn_cover_url(row.get("isbn") or "")
             row["cover"] = cover
+            title = row.get("title") or ""
             if cover and allowed_cover_url(cover, settings["indexer_url"]):
                 row["cover_proxy"] = "/api/cover?u=" + _quote(cover)
-            elif row.get("title"):
-                row["cover_proxy"] = "/api/cover?t=" + _quote(row.get("title") or "")
             else:
                 row["cover_proxy"] = ""
+            row["cover_fallback"] = ("/api/cover?t=" + _quote(title)) if title else ""
             items.append(row)
         result["items"] = items
         result["hide_grabbed"] = hide
@@ -422,27 +424,38 @@ def create_app() -> Flask:
         indexer_url = settings.get("indexer_url") or ""
         title = request.args.get("t") or ""
         url = resolve_cover_url(request.args.get("u") or "", indexer_url)
-        tried: set[str] = set()
-        last_error = False
-        for _attempt in range(2):
-            if not url:
-                url = lookup_publication_cover(title, skip_urls=tried)
-            if not url or not allowed_cover_url(url, indexer_url):
-                return Response(status=404)
-            referer = indexer_url
-            if url and indexer_url and indexer_url.split("/")[2:3] != url.split("/")[2:3]:
-                host = url.split("/")[2] if "://" in url else ""
-                referer = f"https://{host}/" if host else indexer_url
-            try:
-                data, content_type = fetch_cover(url, referer=referer)
-                return Response(data, mimetype=content_type or "image/jpeg")
-            except IndexerError:
-                last_error = True
-                tried.add(url)
-                if title:
-                    forget_publication_cover(title)
-                url = ""
-        return Response(status=404 if last_error or title else 400)
+        lookup_slot = False
+        if not url and title:
+            lookup_slot = _TITLE_COVER_SLOTS.acquire(timeout=90)
+            if not lookup_slot:
+                return Response(status=503)
+        try:
+            tried: set[str] = set()
+            last_error = False
+            for _attempt in range(2):
+                if not url:
+                    url = lookup_publication_cover(title, skip_urls=tried)
+                if not url or not allowed_cover_url(url, indexer_url):
+                    return Response(status=404)
+                referer = indexer_url
+                if url and indexer_url and indexer_url.split("/")[2:3] != url.split("/")[2:3]:
+                    host = url.split("/")[2] if "://" in url else ""
+                    referer = f"https://{host}/" if host else indexer_url
+                try:
+                    data, content_type = fetch_cover(url, referer=referer)
+                    response = Response(data, mimetype=content_type or "image/jpeg")
+                    response.headers["Cache-Control"] = "private, max-age=3600"
+                    return response
+                except IndexerError:
+                    last_error = True
+                    tried.add(url)
+                    if title:
+                        forget_publication_cover(title)
+                    url = ""
+            return Response(status=404 if last_error or title else 400)
+        finally:
+            if lookup_slot:
+                _TITLE_COVER_SLOTS.release()
 
     @app.get("/api/history")
     def history():

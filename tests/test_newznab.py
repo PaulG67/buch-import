@@ -175,6 +175,32 @@ def test_magazine_search_uses_search_covers_when_book_search_has_none(monkeypatc
     assert result["items"][0]["cover"] == "https://cdn.treasure-maps.com/covers/mag.jpg"
 
 
+def test_search_books_does_not_wait_for_details_covers(monkeypatch):
+    caps_xml = ET.fromstring((FIXTURES / "caps.xml").read_bytes())
+    books_xml = ET.fromstring((FIXTURES / "books.xml").read_bytes())
+    seen = []
+
+    def fake_xml(url, params):
+        seen.append(params.get("t"))
+        if params.get("t") == "caps":
+            return caps_xml
+        return books_xml
+
+    monkeypatch.setattr("app.newznab._get_xml", fake_xml)
+    caps = fetch_caps("https://treasure-maps.com", "key")
+    result = search_books(
+        "https://treasure-maps.com",
+        "key",
+        caps,
+        query="",
+        language="de",
+        kind="ebook",
+        sort="listed",
+    )
+    assert result["items"]
+    assert "details" not in seen
+
+
 def test_language_list_from_unlabeled_books():
     languages = languages_from_categories(
         [{"id": "7000", "name": "Books", "subcats": [{"id": "7020", "name": "Ebook"}]}]

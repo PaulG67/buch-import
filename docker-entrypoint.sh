@@ -17,7 +17,7 @@ chown "${PUID}:${PGID}" "${CONFIG_DIR:-/config}" || true
 exec gunicorn "app.main:app" \
     --bind "0.0.0.0:${PORT:-8796}" \
     --workers 1 \
-    --threads 4 \
+    --threads 8 \
     --timeout 180 \
     --access-logfile - \
     --error-logfile -

@@ -252,8 +252,6 @@ def search_books(
             parsed["items"] = _merge_covers(parsed["items"], searched.get("items") or [])
         except IndexerError:
             pass
-    if parsed["items"]:
-        parsed["items"] = _fill_missing_covers(base_url, api_key, parsed["items"])
     if last_error and not parsed["items"] and query:
         # Letzte leere Antwort ist in Ordnung, ausser alle Versuche sind fehlgeschlagen.
         if last_error and used is attempts[-1] and not parsed["items"]:

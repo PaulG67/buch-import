@@ -17,6 +17,10 @@ const state = {
 const appEl = document.getElementById("app");
 const flashEl = document.getElementById("flash");
 const headerMeta = document.getElementById("header-meta");
+let bookListGeneration = 0;
+const fallbackQueue = [];
+let fallbackActive = 0;
+const FALLBACK_LIMIT = 2;
 
 document.querySelectorAll(".tabs button").forEach((button) => {
   button.addEventListener("click", () => {
@@ -118,6 +122,8 @@ async function loadMeta() {
 }
 
 async function loadBooks(reset = false) {
+  bookListGeneration += 1;
+  fallbackQueue.length = 0;
   if (reset) {
     state.offset = 0;
     state.selected.clear();
@@ -343,9 +349,7 @@ function renderBookRows() {
   if (!state.books.length) return `<p class="empty">Keine Bücher gefunden.</p>`;
   return state.books.map((item) => {
     const checked = state.selected.has(item.guid) ? "checked" : "";
-    const cover = item.cover_proxy
-      ? `<span class="cover-wrap"><img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" /><img class="cover-preview" src="${escapeHtml(item.cover_proxy)}" alt="" /></span>`
-      : `<div class="cover placeholder">Buch</div>`;
+    const cover = coverMarkup(item);
     const dateLabel = state.sort === "published"
       ? (item.publishdate ? formatWhen(item.publishdate) : (item.year || formatWhen(item.pubdate)))
       : formatWhen(item.pubdate);
@@ -391,17 +395,99 @@ function bindBookEvents() {
     });
     row.querySelector(".grab-one").onclick = () => grabSelected([item]);
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
+    const wrap = row.querySelector(".cover-wrap");
     const cover = row.querySelector("img.cover");
     if (cover) {
       cover.addEventListener("error", () => {
+        if (item && item.cover_fallback && wrap) {
+          showCoverPlaceholder(wrap);
+          wrap.dataset.fallback = item.cover_fallback;
+          enqueueFallbackCover(wrap);
+          return;
+        }
         const placeholder = document.createElement("div");
         placeholder.className = "cover placeholder";
         placeholder.textContent = "Buch";
-        const wrap = cover.closest(".cover-wrap");
         (wrap || cover).replaceWith(placeholder);
       });
-      bindCoverPreview(cover.closest(".cover-wrap"));
+      bindCoverPreview(wrap);
+    } else if (wrap && wrap.dataset.fallback) {
+      enqueueFallbackCover(wrap);
     }
+  });
+}
+
+function coverMarkup(item) {
+  if (item.cover_proxy) {
+    return `<span class="cover-wrap"><img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" decoding="async" /><img class="cover-preview" alt="" /></span>`;
+  }
+  if (item.cover_fallback) {
+    return `<span class="cover-wrap" data-fallback="${escapeHtml(item.cover_fallback)}"><div class="cover placeholder">Buch</div><img class="cover-preview" alt="" /></span>`;
+  }
+  return `<div class="cover placeholder">Buch</div>`;
+}
+
+function showCoverPlaceholder(wrap) {
+  const current = wrap.querySelector("img.cover, .cover.placeholder");
+  const placeholder = document.createElement("div");
+  placeholder.className = "cover placeholder";
+  placeholder.textContent = "Buch";
+  if (current) current.replaceWith(placeholder);
+  else wrap.prepend(placeholder);
+}
+
+function applyLoadedCover(wrap, src) {
+  const current = wrap.querySelector("img.cover, .cover.placeholder");
+  const img = document.createElement("img");
+  img.className = "cover";
+  img.alt = "";
+  img.decoding = "async";
+  img.src = src;
+  img.addEventListener("error", () => {
+    const placeholder = document.createElement("div");
+    placeholder.className = "cover placeholder";
+    placeholder.textContent = "Buch";
+    wrap.replaceWith(placeholder);
+  });
+  if (current) current.replaceWith(img);
+  else wrap.prepend(img);
+  wrap.removeAttribute("data-fallback");
+  bindCoverPreview(wrap);
+}
+
+function enqueueFallbackCover(wrap) {
+  if (!wrap || wrap.dataset.queued === "1") return;
+  wrap.dataset.queued = "1";
+  fallbackQueue.push({ wrap, generation: bookListGeneration });
+  pumpFallbackQueue();
+}
+
+function pumpFallbackQueue() {
+  while (fallbackActive < FALLBACK_LIMIT && fallbackQueue.length) {
+    const job = fallbackQueue.shift();
+    if (!job || job.generation !== bookListGeneration || !job.wrap.isConnected) continue;
+    fallbackActive += 1;
+    loadFallbackCover(job.wrap, job.generation).finally(() => {
+      fallbackActive -= 1;
+      pumpFallbackQueue();
+    });
+  }
+}
+
+function loadFallbackCover(wrap, generation) {
+  const src = wrap.dataset.fallback;
+  if (!src) return Promise.resolve();
+  return new Promise((resolve) => {
+    const probe = new Image();
+    probe.onload = () => {
+      if (generation === bookListGeneration && wrap.isConnected) applyLoadedCover(wrap, src);
+      resolve();
+    };
+    probe.onerror = () => {
+      if (generation === bookListGeneration && wrap.isConnected) wrap.removeAttribute("data-fallback");
+      resolve();
+    };
+    probe.src = src;
   });
 }
 
@@ -423,6 +509,8 @@ function bindCoverPreview(wrap) {
     preview.style.top = `${Math.round(top)}px`;
   };
   wrap.addEventListener("mouseenter", () => {
+    const cover = wrap.querySelector("img.cover");
+    if (cover && cover.src && preview.src !== cover.src) preview.src = cover.src;
     wrap.classList.add("enlarged");
     place();
   });
