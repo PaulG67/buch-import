@@ -7,6 +7,7 @@ from app.newznab import (
     detect_isbn,
     fetch_caps,
     languages_from_categories,
+    fetch_item_details,
     parse_feed,
     parse_item,
     resolve_cover_url,
@@ -122,7 +123,55 @@ def test_magazine_and_comic_covers_from_indexer_fields():
     assert magazine["cover"] == "https://cdn.treasure-maps.com/covers/mag.jpg"
     assert comic["cover"] == "https://picbit.io/comic.jpg"
     assert nested["cover"] == "https://i.imgur.com/nested.jpg"
+    assert magazine["description"] == "Cover:"
     assert resolve_cover_url("poster@usenet", "https://treasure-maps.com") == ""
+
+
+def test_fetch_item_details_reads_description(monkeypatch):
+    xml = ET.fromstring("""
+    <rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+      <channel>
+        <item>
+          <title>Ina Beispiel - Ein Fall fuer Teststadt</title>
+          <guid>guid-new</guid>
+          <description><![CDATA[<p>Ein ruhiger Fall in Teststadt.</p>]]></description>
+          <newznab:attr name="author" value="Ina Beispiel"/>
+          <newznab:attr name="isbn" value="9783161484100"/>
+        </item>
+      </channel>
+    </rss>
+    """)
+
+    monkeypatch.setattr("app.newznab._get_xml", lambda url, params: xml)
+    item = fetch_item_details("https://treasure-maps.com", "key", "guid-new")
+    assert item["author"] == "Ina Beispiel"
+    assert item["isbn"] == "9783161484100"
+    assert item["description"] == "Ein ruhiger Fall in Teststadt."
+    assert "nzb_url" not in item
+
+
+def test_fetch_item_details_uses_id_from_details_url(monkeypatch):
+    seen = {}
+    xml = ET.fromstring("""
+    <rss version="2.0">
+      <channel>
+        <item>
+          <title>Test</title>
+          <guid>https://treasure-maps.com/details/abc123</guid>
+          <description>Kurz</description>
+        </item>
+      </channel>
+    </rss>
+    """)
+
+    def fake_xml(url, params):
+        seen.update(params)
+        return xml
+
+    monkeypatch.setattr("app.newznab._get_xml", fake_xml)
+    item = fetch_item_details("https://treasure-maps.com", "key", "https://treasure-maps.com/details/abc123")
+    assert seen["id"] == "abc123"
+    assert item["description"] == "Kurz"
 
 
 def test_magazine_search_uses_search_covers_when_book_search_has_none(monkeypatch):

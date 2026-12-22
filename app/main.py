@@ -44,13 +44,14 @@ from app.users import (
     update_user,
     users_exist,
 )
-from app.covers import forget_publication_cover, lookup_publication_cover
+from app.covers import forget_publication_cover, lookup_publication_cover, lookup_publication_info
 from app.newznab import (
     IndexerError,
     allowed_cover_url,
     download_nzb,
     fetch_caps,
     fetch_cover,
+    fetch_item_details,
     isbn_cover_url,
     nzb_filename,
     resolve_cover_url,
@@ -450,23 +451,88 @@ def create_app() -> Flask:
         result["hide_grabbed"] = hide
         return jsonify(result)
 
+    @app.get("/api/details")
+    def details():
+        settings = load_settings()
+        guid = (request.args.get("guid") or "").strip()
+        title = (request.args.get("title") or "").strip()
+        isbn = (request.args.get("isbn") or "").strip()
+        item: dict = {}
+        indexer_error = ""
+        if guid and settings.get("indexer_url"):
+            try:
+                item = fetch_item_details(
+                    settings["indexer_url"],
+                    settings.get("indexer_api_key") or "",
+                    guid,
+                )
+            except IndexerError as exc:
+                indexer_error = str(exc)
+        title = title or str(item.get("title") or "")
+        isbn = isbn or str(item.get("isbn") or "")
+        booktitle = str(item.get("booktitle") or "")
+        author = str(item.get("author") or "")
+        extra = lookup_publication_info(title, isbn, author, booktitle) if title or isbn or booktitle else {}
+        cover = resolve_cover_url(str(item.get("cover") or ""), settings.get("indexer_url") or "")
+        if not cover:
+            cover = isbn_cover_url(isbn)
+        payload = {
+            "guid": guid or item.get("guid") or "",
+            "title": title,
+            "booktitle": item.get("booktitle") or extra.get("name") or "",
+            "author": item.get("author") or ", ".join(extra.get("authors") or []),
+            "isbn": isbn,
+            "publisher": item.get("publisher") or extra.get("publisher") or "",
+            "language": item.get("language") or "",
+            "year": item.get("year") or extra.get("year") or "",
+            "pages": item.get("pages") or extra.get("pages") or "",
+            "category": item.get("category") or "",
+            "size": item.get("size") or 0,
+            "files": item.get("files") or 0,
+            "grabs": item.get("grabs") or 0,
+            "pubdate": item.get("pubdate") or "",
+            "publishdate": item.get("publishdate") or extra.get("publish_date") or extra.get("date") or "",
+            "description": _useful_description(str(item.get("description") or ""), title, booktitle) or extra.get("description") or "",
+            "subjects": extra.get("subjects") or [],
+            "issue": extra.get("issue") or "",
+            "name": extra.get("name") or "",
+            "date": extra.get("date") or "",
+            "comic": bool(extra.get("comic")),
+            "source": extra.get("source") or "",
+            "cover_proxy": ("/api/cover?u=" + _quote(cover)) if cover and allowed_cover_url(cover, settings.get("indexer_url") or "") else "",
+            "indexer_error": indexer_error,
+        }
+        if not payload["description"] and extra.get("description"):
+            payload["description"] = extra.get("description")
+        return jsonify(payload)
+
     @app.get("/api/cover")
     def cover():
         settings = load_settings()
         indexer_url = settings.get("indexer_url") or ""
         title = request.args.get("t") or ""
+        guid = (request.args.get("guid") or "").strip()
+        isbn = (request.args.get("isbn") or "").strip()
+        refresh = (request.args.get("refresh") or "") in {"1", "true", "yes", "on"}
+        skip = resolve_cover_url(request.args.get("skip") or "", indexer_url)
         url = resolve_cover_url(request.args.get("u") or "", indexer_url)
+        if refresh and title:
+            forget_publication_cover(title)
+        if refresh and skip and url == skip:
+            url = ""
         lookup_slot = False
-        if not url and title:
+        if not url and (title or guid or isbn):
             lookup_slot = _TITLE_COVER_SLOTS.acquire(timeout=90)
             if not lookup_slot:
                 return Response(status=503)
         try:
             tried: set[str] = set()
             last_error = False
-            for _attempt in range(2):
+            for _attempt in range(3):
                 if not url:
-                    url = lookup_publication_cover(title, skip_urls=tried)
+                    url = _next_cover_url(settings, title, guid, isbn, tried)
+                if (not url or not allowed_cover_url(url, indexer_url)) and refresh and skip and skip not in tried:
+                    url = skip
                 if not url or not allowed_cover_url(url, indexer_url):
                     return Response(status=404)
                 referer = indexer_url
@@ -476,7 +542,8 @@ def create_app() -> Flask:
                 try:
                     data, content_type = fetch_cover(url, referer=referer)
                     response = Response(data, mimetype=content_type or "image/jpeg")
-                    response.headers["Cache-Control"] = "private, max-age=3600"
+                    response.headers["Cache-Control"] = "no-store" if refresh else "private, max-age=3600"
+                    response.headers["X-Cover-Source"] = url
                     return response
                 except IndexerError:
                     last_error = True
@@ -484,7 +551,7 @@ def create_app() -> Flask:
                     if title:
                         forget_publication_cover(title)
                     url = ""
-            return Response(status=404 if last_error or title else 400)
+            return Response(status=404 if last_error or title or guid or isbn else 400)
         finally:
             if lookup_slot:
                 _TITLE_COVER_SLOTS.release()
@@ -579,6 +646,26 @@ def create_app() -> Flask:
     return app
 
 
+def _next_cover_url(settings: dict, title: str, guid: str, isbn: str, tried: set[str]) -> str:
+    indexer_url = settings.get("indexer_url") or ""
+    if guid and indexer_url:
+        try:
+            item = fetch_item_details(indexer_url, settings.get("indexer_api_key") or "", guid)
+            cover = resolve_cover_url(str(item.get("cover") or ""), indexer_url)
+            if cover and cover not in tried:
+                return cover
+        except IndexerError:
+            pass
+    isbn_url = isbn_cover_url(isbn)
+    if isbn_url and isbn_url not in tried:
+        return isbn_url
+    if title:
+        found = lookup_publication_cover(title, skip_urls=tried)
+        if found and found not in tried:
+            return found
+    return ""
+
+
 def _caps(settings: dict) -> dict:
     key = f"{settings.get('indexer_url')}|{settings.get('indexer_api_key')}"
     cached = _CAPS_CACHE.get(key)
@@ -612,6 +699,18 @@ def _download_selected(settings: dict, items: list[dict]) -> list[tuple[str, byt
         title = item.get("title") or f"buch-{index}"
         files.append((nzb_filename(title, f"buch-{index}"), data))
     return files
+
+
+def _useful_description(description: str, title: str, booktitle: str) -> str:
+    text = " ".join((description or "").split())
+    if not text:
+        return ""
+    compact = "".join(ch for ch in text.lower() if ch.isalnum())
+    for candidate in (title, booktitle):
+        other = "".join(ch for ch in (candidate or "").lower() if ch.isalnum())
+        if compact and other and compact == other:
+            return ""
+    return text
 
 
 def _quote(value: str) -> str:

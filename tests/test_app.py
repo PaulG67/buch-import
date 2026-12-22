@@ -156,3 +156,67 @@ def test_books_list_returns_indexer_covers_without_title_lookup(tmp_path, monkey
     assert items[1]["cover_proxy"] == ""
     assert items[1]["cover_fallback"].startswith("/api/cover?t=")
     assert "Magazin" in items[1]["cover_fallback"]
+
+
+def test_cover_refresh_and_title_details(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    client.post(
+        "/api/settings",
+        json={
+            "indexer_preset": "treasure-maps",
+            "indexer_api_key": "secret-key",
+            "sabnzbd_url": "http://127.0.0.1:8080",
+            "sabnzbd_api_key": "sab-key",
+            "language": "de",
+        },
+    )
+    forgotten = []
+    monkeypatch.setattr("app.main.forget_publication_cover", lambda title: forgotten.append(title))
+    monkeypatch.setattr("app.main.lookup_publication_cover", lambda title, skip_urls=None: "https://example.com/new.jpg")
+    monkeypatch.setattr("app.main.fetch_cover", lambda url, referer="": (b"\xff\xd8\xfffake", "image/jpeg"))
+    monkeypatch.setattr("app.main.allowed_cover_url", lambda url, indexer: True)
+    refreshed = client.get("/api/cover?t=Magazin+12&refresh=1&skip=https://example.com/old.jpg")
+    assert refreshed.status_code == 200
+    assert refreshed.headers["X-Cover-Source"] == "https://example.com/new.jpg"
+
+    monkeypatch.setattr("app.main.lookup_publication_cover", lambda title, skip_urls=None: "")
+    kept = client.get("/api/cover?t=Magazin+12&refresh=1&u=https://example.com/old.jpg&skip=https://example.com/old.jpg")
+    assert kept.status_code == 200
+    assert kept.headers["X-Cover-Source"] == "https://example.com/old.jpg"
+    assert refreshed.headers["Cache-Control"] == "no-store"
+    assert forgotten[0] == "Magazin 12"
+    assert forgotten.count("Magazin 12") == 2
+
+    monkeypatch.setattr(
+        "app.main.fetch_item_details",
+        lambda *_args, **_kwargs: {
+            "title": "Magazin 12 German",
+            "author": "",
+            "isbn": "",
+            "description": "Aktuelle Ausgabe",
+            "category": "Magazine",
+            "cover": "",
+        },
+    )
+    monkeypatch.setattr(
+        "app.main.lookup_publication_info",
+            lambda title, isbn="", author="", booktitle="": {
+            "name": "Magazin",
+            "issue": "12",
+            "authors": [],
+            "publisher": "Beispiel Verlag",
+            "subjects": ["Freizeit"],
+            "description": "",
+            "source": "Open Library",
+        },
+    )
+    details = client.get("/api/details?guid=guid-mag&title=Magazin+12+German")
+    assert details.status_code == 200
+    data = details.get_json()
+    assert data["description"] == "Aktuelle Ausgabe"
+    assert data["publisher"] == "Beispiel Verlag"
+    assert data["issue"] == "12"
+    assert data["subjects"] == ["Freizeit"]

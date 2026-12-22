@@ -1,4 +1,4 @@
-from app.covers import _slug_variants, lookup_publication_cover, names_match, parse_release_title, pick_shopify_image
+from app.covers import _slug_variants, lookup_publication_cover, lookup_publication_info, names_match, parse_release_title, pick_shopify_image
 
 
 def test_parse_magazine_and_newspaper_titles():
@@ -114,3 +114,27 @@ def test_lookup_uses_comics_org_for_comics(monkeypatch, tmp_path):
     monkeypatch.setattr("app.covers._get_page", lambda url: ("", url))
     cover = lookup_publication_cover("Die.Sennpuppe.(Fuchs.&.Hase).German.Comics")
     assert cover.endswith("1339517.jpg")
+
+
+def test_lookup_publication_info_reads_openlibrary(monkeypatch):
+    def fake_json(url):
+        if "/isbn/9783161484100.json" in url:
+            return {
+                "publishers": ["Beispiel Verlag"],
+                "publish_date": "2024",
+                "number_of_pages": 240,
+                "works": [{"key": "/works/OL1W"}],
+            }
+        if url.endswith("/works/OL1W.json"):
+            return {"description": {"value": "Ein Fall in Teststadt."}, "subjects": ["Krimi"], "authors": [{"author": {"key": "/authors/OL1A"}}]}
+        if url.endswith("/authors/OL1A.json"):
+            return {"name": "Ina Beispiel"}
+        return {}
+
+    monkeypatch.setattr("app.covers._get_json", fake_json)
+    info = lookup_publication_info("Ina Beispiel - Ein Fall fuer Teststadt", "9783161484100")
+    assert info["publisher"] == "Beispiel Verlag"
+    assert info["pages"] == "240"
+    assert info["description"] == "Ein Fall in Teststadt."
+    assert info["authors"] == ["Ina Beispiel"]
+    assert info["subjects"] == ["Krimi"]

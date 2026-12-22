@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import ipaddress
 import re
 import socket
@@ -437,6 +438,7 @@ def parse_item(item: ET.Element) -> dict[str, Any]:
         "publishdate": published.isoformat() if published else "",
         "nzb_url": nzb_url,
         "details": _child_text(item, "comments") or guid,
+        "description": _plain_text(_inner_html(_first(item, "description")) or _child_text(item, "comments")),
     }
 
 
@@ -595,6 +597,30 @@ def _inner_html(element: ET.Element | None) -> str:
     return "".join(parts)
 
 
+def _details_id(guid: str) -> str:
+    text = (guid or "").strip()
+    if not text:
+        return ""
+    if "://" in text or text.startswith("/"):
+        path = urlparse(text).path.rstrip("/")
+        if path:
+            return path.rsplit("/", 1)[-1]
+    return text
+
+
+def _plain_text(value: str) -> str:
+    text = value or ""
+    text = re.sub(r"(?is)<script[^>]*>.*?</script>", " ", text)
+    text = re.sub(r"(?is)<style[^>]*>.*?</style>", " ", text)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?i)</p>", "\n", text)
+    text = re.sub(r"<[^>]+>", " ", text)
+    text = html.unescape(text)
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 def _merge_covers(items: list[dict[str, Any]], extras: list[dict[str, Any]]) -> list[dict[str, Any]]:
     covers = {item.get("guid"): item.get("cover") for item in extras if item.get("guid") and item.get("cover")}
     merged = []
@@ -633,22 +659,33 @@ def _fill_missing_covers(base_url: str, api_key: str, items: list[dict[str, Any]
     return filled
 
 
-def _cover_from_details(base_url: str, api_key: str, guid: str) -> str:
+def fetch_item_details(base_url: str, api_key: str, guid: str) -> dict[str, Any]:
+    guid = _details_id(guid)
+    if not guid:
+        raise IndexerError("Keine Kennung für die Details")
     params = {"t": "details", "apikey": api_key, "extended": "1", "id": guid, "guid": guid}
+    root = _get_xml(api_url(base_url), params)
+    _raise_if_error(root)
+    parsed = parse_feed(root)
+    items = parsed.get("items") or []
+    if items:
+        item = dict(items[0])
+    else:
+        channel = _first(root, "channel")
+        xml_item = _first(channel if channel is not None else root, "item")
+        if xml_item is None:
+            raise IndexerError("Keine Details gefunden")
+        item = parse_item(xml_item)
+    item.pop("nzb_url", None)
+    return item
+
+
+def _cover_from_details(base_url: str, api_key: str, guid: str) -> str:
     try:
-        root = _get_xml(api_url(base_url), params)
-        _raise_if_error(root)
+        item = fetch_item_details(base_url, api_key, guid)
     except IndexerError:
         return ""
-    parsed = parse_feed(root)
-    for item in parsed.get("items") or []:
-        if item.get("cover"):
-            return str(item["cover"])
-    channel = _first(root, "channel")
-    item = _first(channel if channel is not None else root, "item")
-    if item is None:
-        return ""
-    return _cover_from_item(item, _attrs(item))
+    return str(item.get("cover") or "")
 
 
 def _looks_like_image(data: bytes) -> bool:

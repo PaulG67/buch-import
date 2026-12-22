@@ -358,7 +358,7 @@ function renderBookRows() {
         <input type="checkbox" ${checked} aria-label="${escapeHtml(item.title)}" />
         ${cover}
         <div>
-          <h2>${escapeHtml(item.title)}</h2>
+          <h2><button type="button" class="book-title">${escapeHtml(item.title)}</button></h2>
           <div class="meta">
             ${item.author ? `<span>${escapeHtml(item.author)}</span>` : ""}
             ${item.year ? `<span>${escapeHtml(item.year)}</span>` : ""}
@@ -395,8 +395,18 @@ function bindBookEvents() {
     });
     row.querySelector(".grab-one").onclick = () => grabSelected([item]);
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
+    const titleBtn = row.querySelector(".book-title");
+    if (titleBtn && item) titleBtn.onclick = () => openBookDetails(item, row.querySelector("img.cover"));
     const wrap = row.querySelector(".cover-wrap");
     const cover = row.querySelector("img.cover");
+    if (wrap && item) {
+      wrap.dataset.guid = item.guid || "";
+      if (item.cover) wrap.dataset.source = item.cover;
+      wrap.addEventListener("click", (event) => {
+        event.preventDefault();
+        restartCoverSearch(wrap, item);
+      });
+    }
     if (cover) {
       cover.addEventListener("error", () => {
         if (item && item.cover_fallback && wrap) {
@@ -422,13 +432,37 @@ function bindBookEvents() {
 }
 
 function coverMarkup(item) {
+  const source = item.cover ? ` data-source="${escapeHtml(item.cover)}"` : "";
   if (item.cover_proxy) {
-    return `<span class="cover-wrap"><img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" decoding="async" /><img class="cover-preview" alt="" /></span>`;
+    return `<span class="cover-wrap"${source} title="Cover neu suchen"><img class="cover" src="${escapeHtml(item.cover_proxy)}" alt="" decoding="async" /><img class="cover-preview" alt="" /></span>`;
   }
-  if (item.cover_fallback) {
-    return `<span class="cover-wrap" data-fallback="${escapeHtml(item.cover_fallback)}"><div class="cover placeholder searching">Suche…</div><img class="cover-preview" alt="" /></span>`;
+  if (item.cover_fallback || item.title) {
+    const fallback = item.cover_fallback ? ` data-fallback="${escapeHtml(item.cover_fallback)}"` : "";
+    const status = item.cover_fallback ? "searching" : "missing";
+    const label = item.cover_fallback ? "Suche…" : "Kein Cover";
+    return `<span class="cover-wrap"${fallback}${source} title="Cover neu suchen"><div class="cover placeholder ${status}">${label}</div><img class="cover-preview" alt="" /></span>`;
   }
   return `<div class="cover placeholder missing">Kein Cover</div>`;
+}
+
+function restartCoverSearch(wrap, item) {
+  if (!wrap || !item) return;
+  const previous = wrap.querySelector("img.cover");
+  wrap.dataset.previous = previous && previous.src ? previous.src : "";
+  const params = new URLSearchParams();
+  if (item.title) params.set("t", item.title);
+  if (item.guid) params.set("guid", item.guid);
+  if (item.isbn) params.set("isbn", item.isbn);
+  if (item.cover) params.set("u", item.cover);
+  if (wrap.dataset.source) params.set("skip", wrap.dataset.source);
+  params.set("refresh", "1");
+  params.set("r", String(Date.now()));
+  wrap.dataset.fallback = `/api/cover?${params.toString()}`;
+  wrap.dataset.queued = "";
+  wrap.dataset.search = String((Number(wrap.dataset.search) || 0) + 1);
+  wrap.classList.remove("enlarged");
+  setCoverStatus(wrap, "search");
+  enqueueFallbackCover(wrap);
 }
 
 function setCoverStatus(wrap, status) {
@@ -454,6 +488,7 @@ function applyLoadedCover(wrap, src) {
   if (current) current.replaceWith(img);
   else wrap.prepend(img);
   wrap.removeAttribute("data-fallback");
+  wrap.removeAttribute("data-previous");
   bindCoverPreview(wrap);
 }
 
@@ -476,15 +511,26 @@ function pumpFallbackQueue() {
   }
 }
 
+function failCoverSearch(wrap) {
+  wrap.removeAttribute("data-fallback");
+  if (wrap.dataset.previous) {
+    applyLoadedCover(wrap, wrap.dataset.previous);
+    return;
+  }
+  setCoverStatus(wrap, "missing");
+}
+
 async function loadFallbackCover(wrap, generation) {
   const src = wrap.dataset.fallback;
   if (!src) return;
+  const searchId = wrap.dataset.search || "";
   if (generation === bookListGeneration && wrap.isConnected) setCoverStatus(wrap, "search");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 120000);
   try {
     const response = await fetch(src, { credentials: "same-origin", signal: controller.signal });
     if (generation !== bookListGeneration || !wrap.isConnected) return;
+    if (searchId && wrap.dataset.search !== searchId) return;
     if (response.status === 503) {
       wrap.dataset.queued = "";
       setTimeout(() => {
@@ -493,25 +539,108 @@ async function loadFallbackCover(wrap, generation) {
       return;
     }
     if (!response.ok) {
-      wrap.removeAttribute("data-fallback");
-      setCoverStatus(wrap, "missing");
+      failCoverSearch(wrap);
       return;
     }
     const blob = await response.blob();
     if (!blob.type.startsWith("image/")) {
-      wrap.removeAttribute("data-fallback");
-      setCoverStatus(wrap, "missing");
+      failCoverSearch(wrap);
       return;
     }
+    const source = response.headers.get("X-Cover-Source");
+    if (source) wrap.dataset.source = source;
     applyLoadedCover(wrap, URL.createObjectURL(blob));
   } catch (_error) {
-    if (generation === bookListGeneration && wrap.isConnected) {
-      wrap.removeAttribute("data-fallback");
-      setCoverStatus(wrap, "missing");
+    if (generation === bookListGeneration && wrap.isConnected && (!searchId || wrap.dataset.search === searchId)) {
+      failCoverSearch(wrap);
     }
   } finally {
     clearTimeout(timer);
   }
+}
+
+function detailRow(label, value) {
+  if (!value) return "";
+  return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`;
+}
+
+function closeBookDetails() {
+  const modal = document.getElementById("details-modal");
+  if (modal) modal.remove();
+}
+
+async function openBookDetails(item, coverImg) {
+  closeBookDetails();
+  const modal = document.createElement("div");
+  modal.id = "details-modal";
+  modal.className = "modal";
+  modal.innerHTML = `
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="details-title">
+      <div class="modal-head">
+        <h2 id="details-title">${escapeHtml(item.booktitle || item.title || "Details")}</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">Lade Informationen…</p>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) closeBookDetails();
+  });
+  modal.querySelector(".modal-close").onclick = closeBookDetails;
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      closeBookDetails();
+      document.removeEventListener("keydown", onKey);
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  const params = new URLSearchParams();
+  if (item.guid) params.set("guid", item.guid);
+  if (item.title) params.set("title", item.title);
+  if (item.isbn) params.set("isbn", item.isbn);
+  let data = {};
+  try {
+    data = await api(`/api/details?${params.toString()}`);
+  } catch (error) {
+    data = { indexer_error: error.message };
+  }
+  if (!document.getElementById("details-modal")) return;
+  const cover = data.cover_proxy || item.cover_proxy || (coverImg && coverImg.src) || "";
+  const description = data.description || "";
+  const subjects = (data.subjects || []).filter(Boolean).join(", ");
+  modal.querySelector(".modal-card").innerHTML = `
+    <div class="modal-head">
+      <h2 id="details-title">${escapeHtml(data.booktitle || item.booktitle || data.title || item.title || "Details")}</h2>
+      <button type="button" class="ghost modal-close">Schliessen</button>
+    </div>
+    <div class="details-layout">
+      ${cover ? `<img class="details-cover" src="${escapeHtml(cover)}" alt="" />` : `<div class="cover placeholder missing">Kein Cover</div>`}
+      <dl class="details-list">
+        ${detailRow("Buchtitel", data.booktitle && data.booktitle !== (data.title || item.title) ? data.booktitle : (item.booktitle && item.booktitle !== item.title ? item.booktitle : ""))}
+        ${detailRow("Titel", data.title || item.title)}
+        ${detailRow("Name", !data.booktitle && data.name ? data.name : "")}
+        ${detailRow("Autor", data.author || item.author)}
+        ${detailRow("ISBN", data.isbn || item.isbn)}
+        ${detailRow("Verlag", data.publisher || item.publisher)}
+        ${detailRow("Sprache", data.language || item.language)}
+        ${detailRow("Jahr", data.year || item.year)}
+        ${detailRow("Ausgabe", data.issue)}
+        ${detailRow("Datum", data.date || data.publishdate || item.publishdate)}
+        ${detailRow("Seiten", data.pages || item.pages)}
+        ${detailRow("Kategorie", data.category || item.category)}
+        ${detailRow("Grösse", formatSize(data.size || item.size))}
+        ${detailRow("Dateien", data.files || item.files ? String(data.files || item.files) : "")}
+        ${detailRow("Zugriffe", data.grabs || item.grabs ? String(data.grabs || item.grabs) : "")}
+        ${detailRow("Im Indexer", formatWhen(data.pubdate || item.pubdate))}
+        ${detailRow("Themen", subjects)}
+        ${detailRow("Quelle", data.source)}
+      </dl>
+    </div>
+    ${description ? `<p class="details-text">${escapeHtml(description)}</p>` : `<p class="hint">Keine weitere Beschreibung gefunden.</p>`}
+    ${data.indexer_error ? `<p class="hint">${escapeHtml(data.indexer_error)}</p>` : ""}
+  `;
+  modal.querySelector(".modal-close").onclick = closeBookDetails;
 }
 
 function bindCoverPreview(wrap) {

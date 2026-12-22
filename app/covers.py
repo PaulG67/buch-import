@@ -166,6 +166,109 @@ def forget_publication_cover(title: str) -> None:
             _write_cache(data)
 
 
+def lookup_publication_info(title: str, isbn: str = "", author: str = "", booktitle: str = "") -> dict[str, Any]:
+    parsed = parse_release_title(title)
+    info: dict[str, Any] = {
+        "name": parsed.get("name") or "",
+        "date": parsed["date"].isoformat() if parsed.get("date") else "",
+        "year": parsed.get("year") or "",
+        "month": parsed.get("month") or "",
+        "issue": parsed.get("issue") or "",
+        "comic": bool(parsed.get("comic")),
+        "authors": [],
+        "publisher": "",
+        "publish_date": "",
+        "pages": "",
+        "subjects": [],
+        "description": "",
+        "source": "",
+    }
+    digits = re.sub(r"[^0-9Xx]", "", isbn or "")
+    doc: dict[str, Any] = {}
+    if len(digits) in {10, 13}:
+        edition = _get_json(f"https://openlibrary.org/isbn/{digits}.json")
+        if edition:
+            info["publisher"] = ", ".join(str(item) for item in (edition.get("publishers") or []) if item)
+            info["publish_date"] = str(edition.get("publish_date") or "")
+            pages = edition.get("number_of_pages")
+            info["pages"] = str(pages) if pages else ""
+            info["description"] = _openlibrary_text(edition.get("description"))
+            work_key = ""
+            for work in edition.get("works") or []:
+                work_key = str((work or {}).get("key") or "")
+                if work_key:
+                    break
+            if work_key:
+                work = _get_json("https://openlibrary.org" + work_key + ".json")
+                if work:
+                    info["description"] = info["description"] or _openlibrary_text(work.get("description"))
+                    info["subjects"] = [str(item) for item in (work.get("subjects") or [])[:8] if item]
+                    authors = []
+                    for author in work.get("authors") or []:
+                        key = str(((author or {}).get("author") or {}).get("key") or "")
+                        if not key:
+                            continue
+                        person = _get_json("https://openlibrary.org" + key + ".json")
+                        name = str(person.get("name") or "")
+                        if name:
+                            authors.append(name)
+                    info["authors"] = authors
+            info["source"] = "Open Library"
+            return info
+        search = _get_json("https://openlibrary.org/search.json?" + urlencode({"isbn": digits, "limit": "1"}))
+        docs = search.get("docs") or []
+        if docs:
+            doc = docs[0]
+    if not doc:
+        queries: list[dict[str, str]] = []
+        clean_title = (booktitle or "").strip()
+        clean_author = (author or "").strip()
+        if clean_title:
+            params = {"title": clean_title, "limit": "5"}
+            if clean_author:
+                params["author"] = clean_author
+            queries.append(params)
+        name = str(parsed.get("name") or title or "").strip()
+        if len(name) >= 2 and name.lower() != clean_title.lower():
+            queries.append({"q": name, "limit": "5"})
+        for params in queries:
+            search = _get_json("https://openlibrary.org/search.json?" + urlencode(params))
+            wanted = clean_title or name
+            for candidate in search.get("docs") or []:
+                found_title = str(candidate.get("title") or "")
+                authors = [str(item).lower() for item in (candidate.get("author_name") or [])]
+                if clean_author and authors and clean_author.lower() not in " ".join(authors):
+                    continue
+                if names_match(wanted, found_title) or names_match(name, found_title):
+                    doc = candidate
+                    break
+            if doc:
+                break
+    if not doc:
+        return info
+    info["authors"] = [str(item) for item in (doc.get("author_name") or [])[:6] if item]
+    publishers = [str(item) for item in (doc.get("publisher") or []) if item]
+    info["publisher"] = publishers[0] if publishers else ""
+    info["publish_date"] = str(doc.get("first_publish_year") or "")
+    pages = doc.get("number_of_pages_median")
+    info["pages"] = str(pages) if pages else ""
+    info["subjects"] = [str(item) for item in (doc.get("subject") or [])[:8] if item]
+    work_key = str(doc.get("key") or "")
+    if work_key.startswith("/works/"):
+        work = _get_json("https://openlibrary.org" + work_key + ".json")
+        info["description"] = _openlibrary_text(work.get("description"))
+        if work.get("subjects") and not info["subjects"]:
+            info["subjects"] = [str(item) for item in (work.get("subjects") or [])[:8] if item]
+    info["source"] = "Open Library"
+    return info
+
+
+def _openlibrary_text(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("value") or "").strip()
+    return str(value or "").strip()
+
+
 def names_match(wanted: str, found: str) -> bool:
     left = _normalize(wanted)
     right = _normalize(found)
