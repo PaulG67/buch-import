@@ -22,6 +22,14 @@ def test_parse_magazine_and_newspaper_titles():
     assert numbered["year"] == "2027"
     assert numbered["issue"] == "1"
 
+    comic = parse_release_title("Die.Sennpuppe.(Fuchs.&.Hase).German.Comics")
+    assert comic["name"] == "Die Sennpuppe"
+    assert comic["comic"] is True
+    ranged = parse_release_title("Die.kleine.Gruftschlampe.01-02.(NPE).German.Comics")
+    assert ranged["name"] == "Die kleine Gruftschlampe"
+    dashed = parse_release_title("Falk.–.Das.Schlangennest.(Comics.etc.).German.Comics")
+    assert dashed["name"] == "Falk Das Schlangennest"
+
 
 def test_names_match_requires_same_publication():
     assert names_match("Mach mal Pause", "Mach mal Pause")
@@ -62,6 +70,47 @@ def test_lookup_uses_shopify_handle(monkeypatch, tmp_path):
 
     monkeypatch.setattr("app.covers._get_json", fake_json)
     monkeypatch.setattr("app.covers._get_text", lambda url: "")
+    monkeypatch.setattr("app.covers._get_page", lambda url: ("", url))
     monkeypatch.setattr("app.covers._url_is_image", lambda url: False)
     cover = lookup_publication_cover("Mach.mal.Pause.-.2026-12-22.GERMAN.MAGAZIN.ePaper-CALiBREATED")
     assert cover.endswith("Mach-mal-Pause-20261216120512.jpg")
+
+
+def test_lookup_uses_united_kiosk_for_magazines(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    html = """
+    <title>Blinker als Abo und epaper bei United Kiosk</title>
+    <img src="https://www.united-kiosk.de/coverg/blinker-00001-2027-2105905.jpg" />
+    """
+    monkeypatch.setattr("app.covers._get_page", lambda url: (html, url))
+    monkeypatch.setattr("app.covers._get_json", lambda url: {})
+    monkeypatch.setattr("app.covers._get_text", lambda url: "")
+    monkeypatch.setattr("app.covers._url_is_image", lambda url: False)
+    cover = lookup_publication_cover("Blinker.-.2027.-.Nr.001.GERMAN.MAGAZIN.ePaper-CALiBREATED")
+    assert cover.endswith("blinker-00001-2027-2105905.jpg")
+
+
+def test_lookup_uses_comics_org_for_comics(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+
+    def fake_json(url):
+        if "/api/series/name/" in url:
+            return {
+                "results": [
+                    {
+                        "name": "Die Sennpuppe",
+                        "language": "de",
+                        "active_issues": ["https://www.comics.org/api/issue/1731719/"],
+                        "issue_descriptors": [""],
+                    }
+                ]
+            }
+        if url.endswith("/api/issue/1731719/"):
+            return {"cover": "https://files1.comics.org/img/gcd/covers_by_id/1339/w400/1339517.jpg"}
+        return {}
+
+    monkeypatch.setattr("app.covers._get_json", fake_json)
+    monkeypatch.setattr("app.covers._get_text", lambda url: "")
+    monkeypatch.setattr("app.covers._get_page", lambda url: ("", url))
+    cover = lookup_publication_cover("Die.Sennpuppe.(Fuchs.&.Hase).German.Comics")
+    assert cover.endswith("1339517.jpg")

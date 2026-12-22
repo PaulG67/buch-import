@@ -10,14 +10,16 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, unquote, urlencode, urljoin
 from urllib.request import Request, urlopen
 
 from app.config import config_dir
 
 USER_AGENT = "buch-import/1.3"
+LOOKUP_TIMEOUT = 6
 CACHE_TTL_HIT = timedelta(hours=12)
 CACHE_TTL_MISS = timedelta(hours=2)
+HOST_DOWN_TTL = timedelta(minutes=15)
 DATE_RE = re.compile(r"(20\d{2})-(\d{2})-(\d{2})")
 MONTH_RE = re.compile(r"(20\d{2})-(\d{2})(?:\D|$)")
 YEAR_RE = re.compile(r"(?:^|\D)(20\d{2})(?:\D|$)")
@@ -27,6 +29,14 @@ NOPIC_RE = re.compile(r"nopic|no[-_]?cover|placeholder", re.I)
 PRESSPLUS_COVER_RE = re.compile(r"https://cover\.presseplus\.eu/Larger/[^\"'\s>]+", re.I)
 IKIOSK_COVER_RE = re.compile(r'property="og:image"\s+content="(https://content\.ikiosk\.de/[^"]+)"', re.I)
 IKIOSK_TITLE_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.I | re.S)
+UNITED_COVER_RE = re.compile(r"(?:https://www\.united-kiosk\.de)?(/coverg/[^\"'\s>]+\.jpe?g)", re.I)
+LESER_LINK_RE = re.compile(r'href="((?:https://www\.leserservice\.de)?/(?:tageszeitungen|zeitschriften)/[^"]+/)"', re.I)
+LESER_COVER_RE = re.compile(r"/medien/objekte/(?:300|222|150)/[^\"'\s>]+\.(?:jpe?g|png|webp)", re.I)
+UNITED_TITLE_RE = re.compile(r"<title>(.*?)</title>", re.I | re.S)
+COMICGUIDE_HIT_RE = re.compile(r'href="(/(?:series|book)/\d+/[^"]+)"', re.I)
+COMICGUIDE_PIC_RE = re.compile(r"/pics/(?:large|medium|small)/(\d+)\.jpg", re.I)
+PAREN_RE = re.compile(r"\([^)]*\)")
+TRAILING_ISSUE_RE = re.compile(r"(?:\s+\d{1,4})+$")
 UMLAUT_SLUG_FIXES = (
     ("gottinger", "goettinger"),
     ("markisch", "maerkisch"),
@@ -40,16 +50,24 @@ UMLAUT_SLUG_FIXES = (
     ("wurzburg", "wuerzburg"),
 )
 TAG_RE = re.compile(
-    r"\b(?:GERMAN|ENGLISH|FRENCH|SPANISH|ITALIAN|DUTCH|EPAPER|NEWSSTAND|CALIBREATED|HYBRID|SUBBED|COMPLETE)\b",
+    r"\b(?:GERMAN|ENGLISH|FRENCH|SPANISH|ITALIAN|DUTCH|EPAPER|NEWSSTAND|CALIBREATED|HYBRID|SUBBED|COMPLETE|COMICS)\b",
     re.I,
+)
+UNITED_CATEGORIES = (
+    "zeitung",
+    "hobby-freizeit",
+    "frauen-lifestyle-people",
+    "wirtschaft-politik",
+    "sport",
 )
 
 _LOCK = threading.Lock()
 _MEMORY: dict[str, dict[str, Any]] = {}
+_HOST_DOWN: dict[str, datetime] = {}
 
 
 def parse_release_title(title: str) -> dict[str, Any]:
-    text = (title or "").replace("_", " ").strip()
+    text = (title or "").replace("_", " ").replace("–", "-").replace("—", "-").replace("−", "-").strip()
     issued = None
     year = ""
     month = ""
@@ -77,31 +95,75 @@ def parse_release_title(title: str) -> dict[str, Any]:
     name = ISSUE_RE.sub(" ", name)
     name = re.split(r"\bGERMAN\b|\bENGLISH\b|\bFRENCH\b", name, maxsplit=1, flags=re.I)[0]
     name = TAG_RE.sub(" ", name)
+    name = PAREN_RE.sub(" ", name)
     name = re.sub(r"\s+", " ", name).strip(" -.")
     if year and name.endswith(year):
         name = name[: -len(year)].strip(" -.")
-    return {"name": name, "date": issued, "year": year, "month": month, "issue": issue}
+    stripped = TRAILING_ISSUE_RE.sub("", name).strip(" -.")
+    if stripped:
+        name = stripped
+    comic = bool(re.search(r"\bcomics?\b", text, re.I))
+    return {
+        "name": name,
+        "date": issued,
+        "year": year,
+        "month": month,
+        "issue": issue,
+        "comic": comic,
+        "raw": text,
+    }
 
 
-def lookup_publication_cover(title: str) -> str:
+def lookup_publication_cover(title: str, skip_urls: set[str] | None = None) -> str:
     parsed = parse_release_title(title)
     name = parsed.get("name") or ""
     if len(name) < 2:
         return ""
+    skip = {item for item in (skip_urls or set()) if item}
     key = _cache_key(parsed)
     cached = _cache_get(key)
-    if cached is not None:
+    if cached is not None and cached not in skip:
         return cached
-    cover = (
-        _taz_cover(parsed)
-        or _shopify_handle_cover(parsed)
-        or _shopify_search_cover(parsed)
-        or _ikiosk_cover(parsed)
-        or _presseplus_cover(parsed)
-        or ""
-    )
+    if parsed.get("comic"):
+        sources = (
+            _comics_org_cover,
+            _comicguide_cover,
+            _openlibrary_cover,
+            _united_kiosk_cover,
+            _leserservice_cover,
+            _shopify_handle_cover,
+            _shopify_search_cover,
+        )
+    else:
+        sources = (
+            _taz_cover,
+            _shopify_handle_cover,
+            _shopify_search_cover,
+            _united_kiosk_cover,
+            _leserservice_cover,
+            _presseplus_cover,
+            _ikiosk_cover,
+            _openlibrary_cover,
+        )
+    cover = ""
+    for source in sources:
+        found = source(parsed) or ""
+        if found and found not in skip:
+            cover = found
+            break
     _cache_set(key, cover)
     return cover
+
+
+def forget_publication_cover(title: str) -> None:
+    parsed = parse_release_title(title)
+    key = _cache_key(parsed)
+    with _LOCK:
+        _MEMORY.pop(key, None)
+        data = _read_cache()
+        if key in data:
+            data.pop(key, None)
+            _write_cache(data)
 
 
 def names_match(wanted: str, found: str) -> bool:
@@ -197,20 +259,112 @@ def _shopify_search_cover(parsed: dict[str, Any]) -> str:
     return ""
 
 
-def _ikiosk_cover(parsed: dict[str, Any]) -> str:
+def _united_kiosk_cover(parsed: dict[str, Any]) -> str:
     name = parsed.get("name") or ""
-    for slug in _slug_variants(name):
-        html = _get_text(f"https://www.ikiosk.de/shop/epaper/{slug}.html")
-        if not html:
-            continue
-        title_match = IKIOSK_TITLE_RE.search(html)
-        page_title = re.sub(r"<[^>]+>", " ", title_match.group(1) if title_match else "")
-        if page_title and not names_match(name, page_title.replace("ePaper", " ")):
-            continue
-        cover_match = IKIOSK_COVER_RE.search(html)
-        if cover_match:
-            return cover_match.group(1)
+    slugs = _cover_slugs(name)
+    if not slugs:
+        return ""
+    seen = set()
+    for slug in slugs:
+        for category in UNITED_CATEGORIES:
+            url = f"https://www.united-kiosk.de/zeitschriften/{category}/{slug}/"
+            if url in seen:
+                continue
+            seen.add(url)
+            html, final = _get_page(url)
+            if not html:
+                continue
+            title_match = UNITED_TITLE_RE.search(html)
+            page_title = re.sub(r"\s+", " ", title_match.group(1) if title_match else "")
+            lowered = page_title.lower()
+            if "united kiosk" not in lowered or ("als abo" not in lowered and "epaper" not in lowered):
+                continue
+            clean_title = re.sub(r"als Abo.*$", " ", page_title, flags=re.I)
+            if not names_match(name, clean_title) and not names_match(slug.replace("-", " "), clean_title):
+                continue
+            cover = _pick_united_cover(html, parsed, slug)
+            if cover:
+                return cover
     return ""
+
+
+def _pick_united_cover(html: str, parsed: dict[str, Any], slug: str) -> str:
+    found = []
+    for match in UNITED_COVER_RE.finditer(html or ""):
+        path = match.group(1)
+        url = urljoin("https://www.united-kiosk.de/", path)
+        if url not in found:
+            found.append(url)
+    slug_key = slug.replace("-", "")
+    matching = []
+    for url in found:
+        compact = url.lower().replace("-", "").replace("_", "")
+        if slug_key and slug_key in compact:
+            matching.append(url)
+    usable = matching or []
+    if not usable:
+        return ""
+    hyphenated = [url for url in usable if "/coverg/" in url and "_" not in url.rsplit("/", 1)[-1]]
+    pool = hyphenated or usable
+    issue = str(parsed.get("issue") or "")
+    year = str(parsed.get("year") or "")
+    scored = []
+    for url in pool:
+        years = [int(item) for item in re.findall(r"20\d{2}", url)]
+        newest = max(years) if years else 0
+        score = 1000 - newest
+        if issue and re.search(rf"(?:^|[-_])0*{re.escape(issue)}(?:[-_]|$)", url):
+            score -= 50
+        if year and year in url:
+            score -= 20
+        scored.append((score, url))
+    scored.sort(key=lambda item: item[0])
+    return scored[0][1]
+
+
+def _leserservice_cover(parsed: dict[str, Any]) -> str:
+    name = parsed.get("name") or ""
+    slugs = _cover_slugs(name)
+    candidates = []
+    for slug in slugs:
+        candidates.extend(
+            [
+                f"https://www.leserservice.de/tageszeitungen/{slug}/",
+                f"https://www.leserservice.de/tageszeitungen/{slug}-auch-als-epaper/",
+                f"https://www.leserservice.de/zeitschriften/{slug}/",
+                f"https://www.leserservice.de/zeitschriften/{slug}-im-abo/",
+            ]
+        )
+    search_html = _get_text("https://www.leserservice.de/suche/?q=" + quote(name))
+    for match in LESER_LINK_RE.finditer(search_html or ""):
+        path = match.group(1)
+        label = _path_label(path)
+        label = re.sub(r"\b(?:auch als epaper|im abo)\b", " ", label, flags=re.I)
+        compact_label = label.replace(" ", "")
+        if names_match(name, label) or any(slug.replace("-", "") == compact_label for slug in slugs):
+            candidates.append(urljoin("https://www.leserservice.de/", path))
+    seen = set()
+    for url in candidates:
+        if url in seen:
+            continue
+        seen.add(url)
+        html = _get_text(url)
+        cover = _pick_leserservice_cover(html)
+        if cover:
+            return cover
+    return ""
+
+
+def _pick_leserservice_cover(html: str) -> str:
+    found = []
+    for match in LESER_COVER_RE.finditer(html or ""):
+        url = urljoin("https://www.leserservice.de/", match.group(0))
+        if url not in found:
+            found.append(url)
+    if not found:
+        return ""
+    found.sort(key=lambda item: (0 if "/objekte/300/" in item else 1 if "/objekte/222/" in item else 2, item))
+    return found[0]
 
 
 def _presseplus_cover(parsed: dict[str, Any]) -> str:
@@ -245,10 +399,127 @@ def _presseplus_slugs(name: str) -> list[str]:
     return result
 
 
+def _ikiosk_cover(parsed: dict[str, Any]) -> str:
+    name = parsed.get("name") or ""
+    for slug in _slug_variants(name)[:2]:
+        html = _get_text(f"https://www.ikiosk.de/shop/epaper/{slug}.html")
+        if not html:
+            continue
+        title_match = IKIOSK_TITLE_RE.search(html)
+        page_title = re.sub(r"<[^>]+>", " ", title_match.group(1) if title_match else "")
+        if page_title and not names_match(name, page_title.replace("ePaper", " ")):
+            continue
+        cover_match = IKIOSK_COVER_RE.search(html)
+        if cover_match:
+            return cover_match.group(1)
+    return ""
+
+
+def _comics_org_cover(parsed: dict[str, Any]) -> str:
+    name = parsed.get("name") or ""
+    data = _get_json("https://www.comics.org/api/series/name/" + quote(name) + "/")
+    results = data.get("results") or []
+    ranked = []
+    for row in results:
+        series_name = str(row.get("name") or "")
+        if not names_match(name, series_name):
+            continue
+        language = str(row.get("language") or "").lower()
+        lang_score = 0 if language in {"de", "deu", "german"} else 1
+        exact = 0 if _normalize(series_name) == _normalize(name) else 1
+        ranked.append((lang_score, exact, row))
+    ranked.sort(key=lambda item: (item[0], item[1]))
+    issue_no = str(parsed.get("issue") or "")
+    for _lang, _exact, row in ranked[:4]:
+        issues = list(row.get("active_issues") or [])
+        descriptors = list(row.get("issue_descriptors") or [])
+        chosen = ""
+        if issue_no:
+            for index, descriptor in enumerate(descriptors):
+                if str(descriptor).lstrip("0") == issue_no and index < len(issues):
+                    chosen = str(issues[index])
+                    break
+        if not chosen and issues:
+            chosen = str(issues[-1])
+        if not chosen:
+            continue
+        issue = _get_json(chosen)
+        cover = str(issue.get("cover") or "")
+        if cover.startswith("http"):
+            return cover
+    return ""
+
+
+def _comicguide_cover(parsed: dict[str, Any]) -> str:
+    name = parsed.get("name") or ""
+    html = _get_text("https://www.comicguide.de/search?search=" + quote(name))
+    if not html:
+        return ""
+    hits = []
+    for match in COMICGUIDE_HIT_RE.finditer(html):
+        path = match.group(1)
+        label = _path_label(path)
+        if names_match(name, label) or names_match(name, path):
+            hits.append(path)
+    if not hits:
+        # Search pages often list "Die Sennpuppe (Fuchs & Hase, 1997)" next to the link.
+        for match in re.finditer(r'href="(/(?:series|book)/\d+/[^"]+)"[^>]*>(.*?)</a>', html, re.I | re.S):
+            label = re.sub(r"<[^>]+>", " ", match.group(2))
+            if names_match(name, label):
+                hits.append(match.group(1))
+    issue = str(parsed.get("issue") or "")
+    for path in hits[:3]:
+        page = _get_text(urljoin("https://www.comicguide.de/", path))
+        cover = _comicguide_page_cover(page)
+        if cover:
+            return cover
+        books = []
+        for book in re.findall(r'href="(/book/\d+/[^"]+)"', page or ""):
+            if book not in books:
+                books.append(book)
+        if issue:
+            books.sort(key=lambda item: 0 if re.search(rf"(?:^|-)0*{re.escape(issue)}$", _path_label(item).replace(" ", "-")) else 1)
+        for book in books[:3]:
+            cover = _comicguide_page_cover(_get_text(urljoin("https://www.comicguide.de/", book)))
+            if cover:
+                return cover
+    return ""
+
+
+def _comicguide_page_cover(page: str) -> str:
+    pics = COMICGUIDE_PIC_RE.findall(page or "")
+    if pics:
+        return f"https://www.comicguide.de/pics/large/{pics[0]}.jpg"
+    return ""
+
+
+def _openlibrary_cover(parsed: dict[str, Any]) -> str:
+    name = parsed.get("name") or ""
+    params = urlencode({"q": name, "limit": "5"})
+    data = _get_json("https://openlibrary.org/search.json?" + params)
+    for doc in data.get("docs") or []:
+        title = str(doc.get("title") or "")
+        if not names_match(name, title):
+            continue
+        cover_id = doc.get("cover_i")
+        if cover_id:
+            return f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg"
+        isbn = ""
+        for item in doc.get("isbn") or []:
+            digits = re.sub(r"[^0-9Xx]", "", str(item))
+            if len(digits) in {10, 13}:
+                isbn = digits
+                break
+        if isbn:
+            return f"https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false"
+    return ""
+
+
 def _cache_key(parsed: dict[str, Any]) -> str:
     issued = parsed.get("date")
     stamp = issued.isoformat() if issued else f"{parsed.get('year') or ''}-{parsed.get('month') or ''}-{parsed.get('issue') or ''}"
-    return _normalize(parsed.get("name") or "") + "|" + stamp
+    kind = "comic" if parsed.get("comic") else "pub"
+    return "v2|" + kind + "|" + _normalize(parsed.get("name") or "") + "|" + stamp
 
 
 def _cache_get(key: str) -> str | None:
@@ -319,8 +590,13 @@ def _get_json(url: str) -> dict[str, Any]:
 
 
 def _get_text(url: str) -> str:
-    raw = _get_bytes(url, accept="text/html")
-    return raw.decode("utf-8", errors="replace") if raw else ""
+    html, _final = _get_page(url)
+    return html
+
+
+def _get_page(url: str) -> tuple[str, str]:
+    raw, final = _get_bytes_with_url(url, accept="text/html")
+    return (raw.decode("utf-8", errors="replace") if raw else "", final)
 
 
 def _url_is_image(url: str) -> bool:
@@ -331,12 +607,43 @@ def _url_is_image(url: str) -> bool:
 
 
 def _get_bytes(url: str, accept: str = "*/*") -> bytes:
+    raw, _final = _get_bytes_with_url(url, accept=accept)
+    return raw
+
+
+def _get_bytes_with_url(url: str, accept: str = "*/*") -> tuple[bytes, str]:
+    host = ""
+    if "://" in url:
+        host = url.split("/")[2].lower()
+    if host and _host_is_down(host):
+        return b"", url
     request = Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept})
     try:
-        with urlopen(request, timeout=12) as response:
-            return response.read()
-    except (HTTPError, URLError, TimeoutError, OSError):
-        return b""
+        with urlopen(request, timeout=LOOKUP_TIMEOUT) as response:
+            return response.read(), response.geturl()
+    except HTTPError:
+        return b"", url
+    except (URLError, TimeoutError, OSError):
+        if host:
+            _mark_host_down(host)
+        return b"", url
+
+
+def _host_is_down(host: str) -> bool:
+    now = datetime.now(timezone.utc)
+    with _LOCK:
+        until = _HOST_DOWN.get(host)
+        if not until:
+            return False
+        if now >= until:
+            _HOST_DOWN.pop(host, None)
+            return False
+        return True
+
+
+def _mark_host_down(host: str) -> None:
+    with _LOCK:
+        _HOST_DOWN[host] = datetime.now(timezone.utc) + HOST_DOWN_TTL
 
 
 def _normalize(value: str) -> str:
@@ -358,6 +665,27 @@ def _german_slug(value: str) -> str:
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     text = re.sub(r"[^a-z0-9]+", "-", text)
     return text.strip("-")
+
+
+def _path_label(path: str) -> str:
+    text = path or ""
+    for _ in range(3):
+        decoded = unquote(text)
+        if decoded == text:
+            break
+        text = decoded
+    return text.rstrip("/").rsplit("/", 1)[-1].replace("-", " ")
+
+
+def _cover_slugs(name: str) -> list[str]:
+    slugs = []
+    for slug in _slug_variants(name):
+        if slug and slug not in slugs:
+            slugs.append(slug)
+        compact = slug.replace("-", "")
+        if compact and compact not in slugs:
+            slugs.append(compact)
+    return slugs
 
 
 def _slug_variants(name: str) -> list[str]:

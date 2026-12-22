@@ -41,7 +41,7 @@ from app.users import (
     update_user,
     users_exist,
 )
-from app.covers import lookup_publication_cover
+from app.covers import forget_publication_cover, lookup_publication_cover
 from app.newznab import (
     IndexerError,
     allowed_cover_url,
@@ -420,20 +420,29 @@ def create_app() -> Flask:
     def cover():
         settings = load_settings()
         indexer_url = settings.get("indexer_url") or ""
+        title = request.args.get("t") or ""
         url = resolve_cover_url(request.args.get("u") or "", indexer_url)
-        if not url:
-            url = lookup_publication_cover(request.args.get("t") or "")
-        if not allowed_cover_url(url, indexer_url):
-            return jsonify({"error": "Cover-Adresse nicht erlaubt"}), 400
-        referer = indexer_url
-        if url and indexer_url and indexer_url.split("/")[2:3] != url.split("/")[2:3]:
-            host = url.split("/")[2] if "://" in url else ""
-            referer = f"https://{host}/" if host else indexer_url
-        try:
-            data, content_type = fetch_cover(url, referer=referer)
-        except IndexerError:
-            return Response(status=404)
-        return Response(data, mimetype=content_type or "image/jpeg")
+        tried: set[str] = set()
+        last_error = False
+        for _attempt in range(2):
+            if not url:
+                url = lookup_publication_cover(title, skip_urls=tried)
+            if not url or not allowed_cover_url(url, indexer_url):
+                return Response(status=404)
+            referer = indexer_url
+            if url and indexer_url and indexer_url.split("/")[2:3] != url.split("/")[2:3]:
+                host = url.split("/")[2] if "://" in url else ""
+                referer = f"https://{host}/" if host else indexer_url
+            try:
+                data, content_type = fetch_cover(url, referer=referer)
+                return Response(data, mimetype=content_type or "image/jpeg")
+            except IndexerError:
+                last_error = True
+                tried.add(url)
+                if title:
+                    forget_publication_cover(title)
+                url = ""
+        return Response(status=404 if last_error or title else 400)
 
     @app.get("/api/history")
     def history():
