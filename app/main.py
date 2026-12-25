@@ -52,6 +52,7 @@ from app.covers import (
     lookup_publication_cover,
     lookup_publication_info,
 )
+from app.preview import PreviewError, find_music_preview
 from app.newznab import (
     IndexerError,
     allowed_cover_url,
@@ -525,6 +526,17 @@ def create_app() -> Flask:
         result["items"] = items
         result["hide_grabbed"] = hide
         return jsonify(result)
+
+    @app.get("/api/music/preview")
+    def music_preview():
+        title = (request.args.get("title") or "").strip()
+        artist = (request.args.get("artist") or "").strip()
+        album = (request.args.get("album") or "").strip()
+        track = (request.args.get("track") or "").strip()
+        try:
+            return jsonify(find_music_preview(title=title, artist=artist, album=album, track=track))
+        except PreviewError as exc:
+            return jsonify({"error": str(exc)}), 400
 
     @app.get("/api/details")
     def details():

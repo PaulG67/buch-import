@@ -694,6 +694,7 @@ function renderBookRows() {
           </div>
         </div>
         <div class="book-actions">
+          ${isMusic() ? `<button type="button" class="preview-one">Vorschau</button>` : ""}
           <button type="button" class="primary grab-one">An SABnzbd</button>
           <button type="button" class="nzb-one">NZB</button>
         </div>
@@ -716,6 +717,8 @@ function bindBookEvents() {
     });
     row.querySelector(".grab-one").onclick = () => grabSelected([item]);
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
+    const previewBtn = row.querySelector(".preview-one");
+    if (previewBtn && item) previewBtn.onclick = () => openMusicPreview(item);
     const titleBtn = row.querySelector(".book-title");
     if (titleBtn && item) titleBtn.onclick = () => openBookDetails(item, row.querySelector("img.cover"));
     const wrap = row.querySelector(".cover-wrap");
@@ -895,6 +898,100 @@ function closeBookDetails() {
   if (modal) modal.remove();
 }
 
+function closeMusicPreview() {
+  const modal = document.getElementById("preview-modal");
+  if (modal) modal.remove();
+}
+
+function previewEmbedUrl(embed) {
+  try {
+    const url = new URL(embed, window.location.origin);
+    url.searchParams.set("origin", window.location.origin);
+    url.searchParams.set("playsinline", "1");
+    return url.toString();
+  } catch (_error) {
+    return embed;
+  }
+}
+
+async function openMusicPreview(item) {
+  closeBookDetails();
+  closeMusicPreview();
+  const modal = document.createElement("div");
+  modal.id = "preview-modal";
+  modal.className = "modal";
+  modal.innerHTML = `
+    <div class="modal-card preview-card" role="dialog" aria-modal="true" aria-labelledby="preview-title">
+      <div class="modal-head">
+        <h2 id="preview-title">Vorschau</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">Suche ein passendes YouTube-Video…</p>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) closeMusicPreview();
+  });
+  modal.querySelector(".modal-close").onclick = closeMusicPreview;
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      closeMusicPreview();
+      document.removeEventListener("keydown", onKey);
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  const params = new URLSearchParams();
+  if (item.title) params.set("title", item.title);
+  if (item.artist) params.set("artist", item.artist);
+  if (item.album) params.set("album", item.album);
+  if (item.track) params.set("track", item.track);
+  let data = {};
+  try {
+    data = await api(`/api/music/preview?${params.toString()}`);
+  } catch (error) {
+    if (!document.getElementById("preview-modal")) return;
+    modal.querySelector(".modal-card").innerHTML = `
+      <div class="modal-head">
+        <h2 id="preview-title">Vorschau</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">${escapeHtml(error.message)}</p>
+    `;
+    modal.querySelector(".modal-close").onclick = closeMusicPreview;
+    return;
+  }
+  if (!document.getElementById("preview-modal")) return;
+  const items = data.items || [];
+  let index = 0;
+  const renderPreview = () => {
+    const current = items[index] || {};
+    modal.querySelector(".modal-card").innerHTML = `
+      <div class="modal-head">
+        <h2 id="preview-title">${escapeHtml(current.title || item.album || item.title || "Vorschau")}</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">${escapeHtml(current.channel || "YouTube")}${data.query ? " · Suche: " + escapeHtml(data.query) : ""} · ${index + 1} / ${items.length}</p>
+      ${current.embed ? `<iframe class="preview-frame" src="${escapeHtml(previewEmbedUrl(current.embed))}" title="YouTube-Vorschau" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>` : ""}
+      <p class="hint">Falls das Video hier nicht startet, öffne es auf YouTube.</p>
+      <div class="actions" style="margin-top:.8rem">
+        <button type="button" id="preview-next" ${items.length < 2 ? "disabled" : ""}>Anderer Treffer</button>
+        ${current.url ? `<a class="btn" href="${escapeHtml(current.url)}" target="_blank" rel="noopener">Auf YouTube öffnen</a>` : ""}
+        ${data.search_url ? `<a class="btn" href="${escapeHtml(data.search_url)}" target="_blank" rel="noopener">YouTube-Suche</a>` : ""}
+      </div>
+    `;
+    modal.querySelector(".modal-close").onclick = closeMusicPreview;
+    const next = document.getElementById("preview-next");
+    if (next) {
+      next.onclick = () => {
+        index = (index + 1) % items.length;
+        renderPreview();
+      };
+    }
+  };
+  renderPreview();
+}
+
 async function openBookDetails(item, coverImg) {
   closeBookDetails();
   const music = item.media === "music" || isMusic();
@@ -975,8 +1072,11 @@ async function openBookDetails(item, coverImg) {
     </div>
     ${description ? `<p class="details-text">${escapeHtml(description)}</p>` : `<p class="hint">Keine weitere Beschreibung gefunden.</p>`}
     ${data.indexer_error ? `<p class="hint">${escapeHtml(data.indexer_error)}</p>` : ""}
+    ${music ? `<div class="actions" style="margin-top:.8rem"><button type="button" class="primary" id="details-preview">Vorschau</button></div>` : ""}
   `;
   modal.querySelector(".modal-close").onclick = closeBookDetails;
+  const preview = document.getElementById("details-preview");
+  if (preview) preview.onclick = () => openMusicPreview({ ...item, ...data, title: data.title || item.title });
 }
 
 function bindCoverPreview(wrap) {

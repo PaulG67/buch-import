@@ -266,6 +266,20 @@ body.media-music .cover-preview { width: 220px; max-height: 220px; }
   box-shadow: var(--shadow);
   padding: 1rem 1.1rem 1.2rem;
 }
+.preview-card { width: min(860px, 100%); }
+.preview-frame {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 12px;
+  background: #101820;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
 .modal-head { display: flex; gap: .8rem; align-items: flex-start; justify-content: space-between; margin-bottom: .8rem; }
 .modal-head h2 { margin: 0; font-size: 1.15rem; line-height: 1.3; }
 .details-layout { display: grid; grid-template-columns: 120px 1fr; gap: 1rem; align-items: start; }

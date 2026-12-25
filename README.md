@@ -106,6 +106,7 @@ Unter **Suche** bei Musik:
 - nach Lied, Interpret, Album, Stil oder Jahr suchen
 - freie Suche, falls du nur einen Teil des Namens kennst
 - Format und SABnzbd-Kategorie wählen
+- Mit **Vorschau** ein passendes YouTube-Video suchen und anhören, bevor du lädst
 - Ein oder mehrere Titel markieren und an SABnzbd übergeben
 
 Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN, bei Magazinen, Zeitungen und Comics über den Titel oder bei Musik über MusicBrainz sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift, zum Comic oder zur Musik.
