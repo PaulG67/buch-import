@@ -2,7 +2,7 @@
 
 Bücher und Musik von einem Usenet-Indexer suchen und die NZB-Dateien an SABnzbd übergeben.
 
-Oben wechselst du zwischen **Bücher** und **Musik**. Die beiden Bereiche bleiben getrennt: eigene Listen, eigene Suche und eigene SABnzbd-Kategorien.
+In der Seitenleiste, auf dem Handy in der Leiste unten, wechselst du zwischen **Bücher**, **Musik**, **Verlauf** und **Einstellungen**. Die beiden Medienbereiche bleiben getrennt: eigene Listen, eigene Suche und eigene SABnzbd-Kategorien.
 
 Bücher lassen sich nach Autor, Titel oder ISBN suchen. Musik suchst du nach Lied, Interpret, Album, Stil, Jahr oder Format. Beide Bereiche haben **Aktuell** für die neuesten Einträge im Indexer. Ein oder mehrere Titel gehen als NZB oder ZIP an SABnzbd.
 
@@ -78,7 +78,7 @@ In der Web-UI unter **Einstellungen**:
 - Kategorie für Bücher und Kategorie für Musik
 - Standardsprache, zum Beispiel Deutsch
 
-Oben **Bücher** oder **Musik** wählen.
+**Bücher** oder **Musik** wählen, danach **Aktuell** oder **Suche**.
 
 Unter **Aktuell** bei Büchern:
 
@@ -87,7 +87,7 @@ Unter **Aktuell** bei Büchern:
 - ein Buch mit **An SABnzbd** übergeben
 - mehrere Bücher markieren und zusammen übergeben
 
-Unter **Bücher**:
+Unter **Suche** bei Büchern:
 
 - nach Autor, Titel oder ISBN suchen
 - Sortierung: neu im Indexer oder Erscheinungsdatum
@@ -101,7 +101,7 @@ Unter **Aktuell** bei Musik:
 - Format wählen, zum Beispiel MP3 oder Lossless
 - Hörbücher erscheinen in diesem Bereich nicht
 
-Unter **Musik**:
+Unter **Suche** bei Musik:
 
 - nach Lied, Interpret, Album, Stil oder Jahr suchen
 - freie Suche, falls du nur einen Teil des Namens kennst

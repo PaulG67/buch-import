@@ -27,28 +27,36 @@ const state = {
 const appEl = document.getElementById("app");
 const flashEl = document.getElementById("flash");
 const headerMeta = document.getElementById("header-meta");
+const pageTitle = document.getElementById("page-title");
+const pageSub = document.getElementById("page-sub");
+const subnav = document.getElementById("subnav");
+const moreSheet = document.getElementById("more-sheet");
 let bookListGeneration = 0;
 const fallbackQueue = [];
 let fallbackActive = 0;
 const FALLBACK_LIMIT = 2;
 
-document.querySelectorAll(".media-switch button").forEach((button) => {
+document.querySelectorAll("[data-section]").forEach((button) => {
   button.addEventListener("click", () => {
-    setMedia(button.dataset.media);
+    openSection(button.dataset.section);
   });
 });
 
-document.querySelectorAll(".tabs button[data-tab]").forEach((button) => {
+document.querySelectorAll("#subnav [data-view]").forEach((button) => {
   button.addEventListener("click", () => {
-    state.tab = button.dataset.tab;
-    syncTabs();
-    if (isListTab()) {
-      loadItems(true);
-      return;
-    }
-    render();
+    setView(button.dataset.view);
   });
 });
+
+const moreBtn = document.getElementById("more-btn");
+if (moreBtn) moreBtn.addEventListener("click", () => toggleMore(true));
+const moreClose = document.getElementById("more-close");
+if (moreClose) moreClose.addEventListener("click", () => toggleMore(false));
+if (moreSheet) {
+  moreSheet.addEventListener("click", (event) => {
+    if (event.target === moreSheet) toggleMore(false);
+  });
+}
 
 function isMusic() {
   return state.media === "music";
@@ -65,33 +73,68 @@ function itemNoun(plural = false) {
 
 function setMedia(media) {
   const next = media === "music" ? "music" : "books";
-  if (state.media === next) return;
   state.media = next;
   document.body.classList.toggle("media-music", isMusic());
   document.body.classList.toggle("media-books", !isMusic());
-  document.querySelectorAll(".media-switch button").forEach((item) => {
-    item.classList.toggle("active", item.dataset.media === state.media);
-  });
-  document.querySelectorAll("[data-books-tab]").forEach((item) => {
-    item.hidden = isMusic();
-  });
-  document.querySelectorAll("[data-music-tab]").forEach((item) => {
-    item.hidden = !isMusic();
-  });
   if (isMusic() && state.tab === "books") state.tab = "current";
   if (!isMusic() && state.tab === "music") state.tab = "current";
-  syncTabs();
-  if (isListTab()) {
-    loadItems(true);
+}
+
+function searchTab() {
+  return isMusic() ? "music" : "books";
+}
+
+function setView(view) {
+  state.tab = view === "search" ? searchTab() : "current";
+  syncChrome();
+  loadItems(true);
+}
+
+function openSection(section) {
+  toggleMore(false);
+  if (section === "books" || section === "music") {
+    const changed = state.media !== section || !isListTab();
+    setMedia(section);
+    if (changed) state.tab = "current";
+    if (isMusic() && state.tab === "books") state.tab = "current";
+    if (!isMusic() && state.tab === "music") state.tab = "current";
+    syncChrome();
+    if (changed) loadItems(true);
     return;
   }
+  state.tab = section;
+  syncChrome();
   render();
 }
 
-function syncTabs() {
-  document.querySelectorAll(".tabs button[data-tab]").forEach((item) => {
-    item.classList.toggle("active", item.dataset.tab === state.tab);
+function toggleMore(open) {
+  if (!moreSheet) return;
+  moreSheet.classList.toggle("hidden", !open);
+}
+
+function syncChrome() {
+  const section = isListTab() ? state.media : state.tab;
+  document.querySelectorAll("[data-section]").forEach((item) => {
+    item.classList.toggle("active", item.dataset.section === section);
   });
+  const moreActive = ["profile", "users", "settings"].includes(state.tab);
+  if (moreBtn) moreBtn.classList.toggle("active", moreActive);
+  if (subnav) subnav.hidden = !isListTab();
+  document.querySelectorAll("#subnav [data-view]").forEach((item) => {
+    const active = item.dataset.view === "search" ? state.tab === searchTab() : state.tab === "current";
+    item.classList.toggle("active", active);
+  });
+  const titles = {
+    books: ["Bücher", state.tab === "books" ? "Nach Autor, Titel oder ISBN suchen" : "Neueste Bücher vom Indexer"],
+    music: ["Musik", state.tab === "music" ? "Nach Lied, Interpret, Album, Stil oder Jahr suchen" : "Neueste Musik vom Indexer"],
+    history: ["Verlauf", "Bereits an SABnzbd übergebene Titel"],
+    profile: ["Profil", "Eigenes Konto und Passwort"],
+    users: ["Benutzer", "Konten anlegen und verwalten"],
+    settings: ["Einstellungen", "Indexer, SABnzbd und Pocket ID"],
+  };
+  const copy = titles[section] || titles.books;
+  if (pageTitle) pageTitle.textContent = copy[0];
+  if (pageSub) pageSub.textContent = copy[1];
 }
 
 function flash(message, ok = false) {
@@ -202,6 +245,8 @@ async function loadBooks(reset = false) {
   if (reset) {
     state.offset = 0;
     state.selected.clear();
+    state.books = [];
+    state.total = 0;
   }
   state.loading = true;
   render();
@@ -234,6 +279,8 @@ async function loadMusic(reset = false) {
   if (reset) {
     state.offset = 0;
     state.selected.clear();
+    state.books = [];
+    state.total = 0;
   }
   state.loading = true;
   render();
@@ -1432,19 +1479,20 @@ async function renderHistory() {
 }
 
 function render() {
+  syncChrome();
   if (state.tab === "settings") {
     if (!isAdmin()) {
-      state.tab = isMusic() ? "music" : "books";
-      if (isMusic()) renderMusicSearch();
-      else renderBooks();
+      state.tab = "current";
+      syncChrome();
+      renderCurrent();
       return;
     }
     renderSettings();
   } else if (state.tab === "users") {
     if (!isAdmin()) {
-      state.tab = isMusic() ? "music" : "books";
-      if (isMusic()) renderMusicSearch();
-      else renderBooks();
+      state.tab = "current";
+      syncChrome();
+      renderCurrent();
       return;
     }
     renderUsers();
@@ -1478,7 +1526,7 @@ function escapeHtml(value) {
     await loadMeta();
     document.body.classList.toggle("media-music", isMusic());
     document.body.classList.toggle("media-books", !isMusic());
-    syncTabs();
+    syncChrome();
     render();
     if (state.meta.settings && state.meta.settings.indexer_api_key_set) {
       await loadItems(true);

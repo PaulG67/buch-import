@@ -42,6 +42,15 @@ def test_health_and_settings(tmp_path, monkeypatch):
     stored = Path(tmp_path / "settings.json").read_text(encoding="utf-8")
     assert "secret-key" in stored
 
+    page = client.get("/")
+    html = page.get_data(as_text=True)
+    assert page.status_code == 200
+    assert 'data-section="books"' in html
+    assert 'data-section="music"' in html
+    assert 'data-section="settings"' in html
+    assert 'data-view="current"' in html
+    assert 'data-view="search"' in html
+
 
 def test_password_login_can_be_disabled(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
