@@ -10,8 +10,10 @@ from app.newznab import (
     fetch_item_details,
     parse_feed,
     parse_item,
+    parse_music_release,
     resolve_cover_url,
     search_books,
+    search_music,
     sort_items,
 )
 
@@ -248,6 +250,84 @@ def test_search_books_does_not_wait_for_details_covers(monkeypatch):
     )
     assert result["items"]
     assert "details" not in seen
+
+
+def test_parse_music_release_reads_artist_album_and_year():
+    parsed = parse_music_release("Daft Punk - Random Access Memories (2013) FLAC")
+    assert parsed["artist"] == "Daft Punk"
+    assert parsed["album"] == "Random Access Memories"
+    assert parsed["year"] == "2013"
+    dotted = parse_music_release("DaftPunk-Discovery-WEB-FLAC")
+    assert dotted["artist"] == "DaftPunk"
+    assert dotted["album"] == "Discovery"
+    scene = parse_music_release("VA.-.Serious.Beats.Sampler-(SB018)-Vinyl-2010-HB")
+    assert scene["artist"] == "VA"
+    assert scene["album"] == "Serious Beats Sampler"
+    flac = parse_music_release("VA.-.Atmosfera.Cocktail.Lounge.(La.Magia.dell'Aperitivo.Italiano).(2026).[FLAC].(16bit-44.1kHz)")
+    assert "[]" not in flac["album"]
+    assert "FLAC" not in flac["album"]
+    assert "kHz" not in flac["album"]
+    assert "44" not in flac["album"]
+    assert flac["album"].startswith("Atmosfera Cocktail Lounge")
+
+
+def test_music_search_uses_fields_and_skips_audiobooks(monkeypatch):
+    caps_xml = ET.fromstring((FIXTURES / "caps.xml").read_bytes())
+    music_xml = ET.fromstring((FIXTURES / "music.xml").read_bytes())
+    seen = []
+
+    def fake_xml(url, params):
+        seen.append(params)
+        if params.get("t") == "caps":
+            return caps_xml
+        return music_xml
+
+    monkeypatch.setattr("app.newznab._get_xml", fake_xml)
+    caps = fetch_caps("https://treasure-maps.com", "key")
+    assert caps["music_search"] is True
+    assert "3010" in (caps["music_categories"][0]["subcats"][0]["id"],)
+    result = search_music(
+        "https://treasure-maps.com",
+        "key",
+        caps,
+        artist="Daft Punk",
+        album="Discovery",
+        genre="Electronic",
+        audio_format="lossless",
+    )
+    music_calls = [params for params in seen if params.get("t") == "music"]
+    assert music_calls
+    assert music_calls[0]["artist"] == "Daft Punk"
+    assert music_calls[0]["album"] == "Discovery"
+    assert music_calls[0]["genre"] == "Electronic"
+    assert music_calls[0]["cat"] == "3040"
+    titles = [item["title"] for item in result["items"]]
+    assert "Ein Hoerbuch Beispiel" not in titles
+    assert result["items"][0]["artist"] == "Daft Punk"
+    assert result["items"][0]["album"].startswith("Random Access Memories")
+    assert result["items"][0]["media"] == "music"
+
+
+def test_latest_music_uses_music_feed(monkeypatch):
+    caps_xml = ET.fromstring((FIXTURES / "caps.xml").read_bytes())
+    music_xml = ET.fromstring((FIXTURES / "music.xml").read_bytes())
+    seen = []
+
+    def fake_xml(url, params):
+        seen.append(params)
+        if params.get("t") == "caps":
+            return caps_xml
+        return music_xml
+
+    monkeypatch.setattr("app.newznab._get_xml", fake_xml)
+    caps = fetch_caps("https://treasure-maps.com", "key")
+    result = search_music("https://treasure-maps.com", "key", caps, audio_format="all")
+    latest = [params for params in seen if params.get("t") == "music"]
+    assert latest
+    assert "3030" not in latest[0]["cat"]
+    assert "3010" in latest[0]["cat"]
+    assert "3040" in latest[0]["cat"]
+    assert all(item["media"] == "music" for item in result["items"])
 
 
 def test_language_list_from_unlabeled_books():

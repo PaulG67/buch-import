@@ -1,4 +1,5 @@
 const state = {
+  media: "books",
   tab: "current",
   meta: null,
   books: [],
@@ -11,6 +12,15 @@ const state = {
   sort: "listed",
   hideGrabbed: true,
   category: "",
+  musicCategory: "",
+  musicQuery: "",
+  musicTrack: "",
+  musicArtist: "",
+  musicAlbum: "",
+  musicGenre: "",
+  musicYear: "",
+  musicFormat: "all",
+  historyMedia: "all",
   loading: false,
 };
 
@@ -22,17 +32,67 @@ const fallbackQueue = [];
 let fallbackActive = 0;
 const FALLBACK_LIMIT = 2;
 
-document.querySelectorAll(".tabs button").forEach((button) => {
+document.querySelectorAll(".media-switch button").forEach((button) => {
+  button.addEventListener("click", () => {
+    setMedia(button.dataset.media);
+  });
+});
+
+document.querySelectorAll(".tabs button[data-tab]").forEach((button) => {
   button.addEventListener("click", () => {
     state.tab = button.dataset.tab;
-    document.querySelectorAll(".tabs button").forEach((item) => item.classList.toggle("active", item === button));
-    if (state.tab === "current" || state.tab === "books") {
-      loadBooks(true);
+    syncTabs();
+    if (isListTab()) {
+      loadItems(true);
       return;
     }
     render();
   });
 });
+
+function isMusic() {
+  return state.media === "music";
+}
+
+function isListTab() {
+  return state.tab === "current" || state.tab === "books" || state.tab === "music";
+}
+
+function itemNoun(plural = false) {
+  if (isMusic()) return plural ? "Titel" : "Titel";
+  return plural ? "Bücher" : "Buch";
+}
+
+function setMedia(media) {
+  const next = media === "music" ? "music" : "books";
+  if (state.media === next) return;
+  state.media = next;
+  document.body.classList.toggle("media-music", isMusic());
+  document.body.classList.toggle("media-books", !isMusic());
+  document.querySelectorAll(".media-switch button").forEach((item) => {
+    item.classList.toggle("active", item.dataset.media === state.media);
+  });
+  document.querySelectorAll("[data-books-tab]").forEach((item) => {
+    item.hidden = isMusic();
+  });
+  document.querySelectorAll("[data-music-tab]").forEach((item) => {
+    item.hidden = !isMusic();
+  });
+  if (isMusic() && state.tab === "books") state.tab = "current";
+  if (!isMusic() && state.tab === "music") state.tab = "current";
+  syncTabs();
+  if (isListTab()) {
+    loadItems(true);
+    return;
+  }
+  render();
+}
+
+function syncTabs() {
+  document.querySelectorAll(".tabs button[data-tab]").forEach((item) => {
+    item.classList.toggle("active", item.dataset.tab === state.tab);
+  });
+}
 
 function flash(message, ok = false) {
   flashEl.textContent = message;
@@ -103,6 +163,10 @@ function selectedItems() {
   return state.books.filter((item) => state.selected.has(item.guid));
 }
 
+function activeCategory() {
+  return isMusic() ? state.musicCategory : state.category;
+}
+
 async function loadMeta() {
   state.meta = await api("/api/meta");
   const settings = state.meta.settings || {};
@@ -110,7 +174,13 @@ async function loadMeta() {
   state.kind = settings.kind || "ebook";
   state.sort = settings.sort || "listed";
   state.hideGrabbed = settings.hide_grabbed !== false;
-  state.category = settings.sabnzbd_category || (state.meta.categories || [])[0] || "";
+  const cats = state.meta.categories || [];
+  const musicGuess = cats.find((item) => /^(musik|music)$/i.test(item))
+    || cats.find((item) => /musik|music/i.test(item))
+    || cats.find((item) => /audio|lidarr/i.test(item))
+    || "";
+  state.category = settings.sabnzbd_category || cats[0] || "";
+  state.musicCategory = settings.sabnzbd_music_category || musicGuess || settings.sabnzbd_category || cats[0] || "";
   const bits = [];
   if (state.meta.user) bits.push(state.meta.user.display_name || state.meta.user.username);
   if (state.meta.indexer_ok) bits.push(state.meta.indexer_title || "Indexer bereit");
@@ -119,6 +189,11 @@ async function loadMeta() {
   document.querySelectorAll(".admin-only").forEach((item) => {
     item.hidden = !isAdmin();
   });
+}
+
+async function loadItems(reset = false) {
+  if (isMusic()) return loadMusic(reset);
+  return loadBooks(reset);
 }
 
 async function loadBooks(reset = false) {
@@ -153,19 +228,55 @@ async function loadBooks(reset = false) {
   }
 }
 
+async function loadMusic(reset = false) {
+  bookListGeneration += 1;
+  fallbackQueue.length = 0;
+  if (reset) {
+    state.offset = 0;
+    state.selected.clear();
+  }
+  state.loading = true;
+  render();
+  const current = state.tab === "current";
+  const params = new URLSearchParams({
+    q: current ? "" : state.musicQuery,
+    track: current ? "" : state.musicTrack,
+    artist: current ? "" : state.musicArtist,
+    album: current ? "" : state.musicAlbum,
+    genre: current ? "" : state.musicGenre,
+    year: current ? "" : state.musicYear,
+    format: state.musicFormat,
+    sort: current ? "listed" : state.sort,
+    hide_grabbed: state.hideGrabbed ? "1" : "0",
+    offset: String(state.offset),
+    limit: String((state.meta && state.meta.settings && state.meta.settings.page_size) || 50),
+  });
+  try {
+    const data = await api(`/api/music?${params.toString()}`);
+    state.books = data.items || [];
+    state.total = data.total || state.books.length;
+  } catch (error) {
+    state.books = [];
+    flash(error.message);
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
 function knownGrabMessage(items) {
   const known = items.filter((item) => item.grabbed);
   if (!known.length) return "";
   const lines = known.map((item) => {
     const when = item.grabbed_when ? ` (${formatWhen(item.grabbed_when)})` : "";
-    return `• ${item.title || item.booktitle || "Buch"}${when}`;
+    return `• ${item.title || item.booktitle || item.album || itemNoun()}${when}`;
   });
-  return `Diese Bücher wurden schon an SABnzbd übergeben:\n\n${lines.join("\n")}\n\nTrotzdem erneut senden?`;
+  return `Diese Titel wurden schon an SABnzbd übergeben:\n\n${lines.join("\n")}\n\nTrotzdem erneut senden?`;
 }
 
 async function grabSelected(items = selectedItems()) {
   if (!items.length) {
-    flash("Bitte zuerst ein Buch wählen.");
+    flash("Bitte zuerst einen Titel wählen.");
     return;
   }
   let force = false;
@@ -177,24 +288,24 @@ async function grabSelected(items = selectedItems()) {
   try {
     const result = await api("/api/grab", {
       method: "POST",
-      body: JSON.stringify({ items, category: state.category, force }),
+      body: JSON.stringify({ items, category: activeCategory(), force }),
     });
     flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
     state.selected.clear();
-    await loadBooks(false);
+    await loadItems(false);
     flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
   } catch (error) {
     if (error.status === 409 && error.data && error.data.confirm) {
-      const titles = (error.data.already || []).map((item) => `• ${item.title || "Buch"}`).join("\n");
-      if (window.confirm(`Diese Bücher wurden schon an SABnzbd übergeben:\n\n${titles}\n\nTrotzdem erneut senden?`)) {
+      const titles = (error.data.already || []).map((item) => `• ${item.title || "Titel"}`).join("\n");
+      if (window.confirm(`Diese Titel wurden schon an SABnzbd übergeben:\n\n${titles}\n\nTrotzdem erneut senden?`)) {
         try {
           const result = await api("/api/grab", {
             method: "POST",
-            body: JSON.stringify({ items, category: state.category, force: true }),
+            body: JSON.stringify({ items, category: activeCategory(), force: true }),
           });
           flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
           state.selected.clear();
-          await loadBooks(false);
+          await loadItems(false);
           flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
           return;
         } catch (retryError) {
@@ -210,7 +321,7 @@ async function grabSelected(items = selectedItems()) {
 
 async function downloadSelected(items = selectedItems()) {
   if (!items.length) {
-    flash("Bitte zuerst ein Buch wählen.");
+    flash("Bitte zuerst einen Titel wählen.");
     return;
   }
   try {
@@ -226,7 +337,7 @@ async function downloadSelected(items = selectedItems()) {
     const blob = await response.blob();
     const disposition = response.headers.get("content-disposition") || "";
     const match = disposition.match(/filename="?([^"]+)"?/i);
-    const filename = match ? match[1] : (items.length > 1 ? "buecher-nzb.zip" : "buch.nzb");
+    const filename = match ? match[1] : (items.length > 1 ? "nzb-auswahl.zip" : "titel.nzb");
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
@@ -238,16 +349,113 @@ async function downloadSelected(items = selectedItems()) {
   }
 }
 
-function renderBooks() {
-  const languages = (state.meta && state.meta.languages) || [{ id: "de", name: "Deutsch" }];
-  const categories = (state.meta && state.meta.categories) || [];
+function missingKeysHint() {
   const settings = (state.meta && state.meta.settings) || {};
   const missing = [];
   if (!settings.indexer_api_key_set) missing.push("Indexer-API-Key");
   if (!settings.sabnzbd_api_key_set) missing.push("SABnzbd-API-Key");
+  return missing.length ? `<p class="hint">Bitte zuerst ${missing.join(" und ")} in den Einstellungen hinterlegen.</p>` : "";
+}
 
+function categorySelect(id) {
+  const categories = (state.meta && state.meta.categories) || [];
+  const current = activeCategory();
+  return `
+    <label>SABnzbd-Kategorie
+      <select id="${id}">
+        <option value="">Standard</option>
+        ${categories.map((item) => `<option value="${escapeHtml(item)}" ${item === current ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
+      </select>
+    </label>
+  `;
+}
+
+function listActions() {
+  return `
+    <div class="actions">
+      <button type="button" class="primary" id="grab-btn">Auswahl an SABnzbd</button>
+      <button type="button" id="nzb-btn">NZB / ZIP speichern</button>
+      <span class="hint">${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}</span>
+    </div>
+  `;
+}
+
+function listPager() {
+  return `
+    <div class="pager" style="margin-top:.8rem">
+      <button type="button" id="prev-btn" ${state.offset <= 0 ? "disabled" : ""}>Zurück</button>
+      <button type="button" id="next-btn" ${state.books.length === 0 ? "disabled" : ""}>Weitere</button>
+    </div>
+  `;
+}
+
+function bindListChrome() {
+  const category = document.getElementById("category");
+  if (category) {
+    category.onchange = (event) => {
+      if (isMusic()) state.musicCategory = event.target.value;
+      else state.category = event.target.value;
+    };
+  }
+  const hide = document.getElementById("hide-grabbed");
+  if (hide) {
+    hide.onchange = (event) => {
+      state.hideGrabbed = event.target.checked;
+      loadItems(true);
+    };
+  }
+  const grab = document.getElementById("grab-btn");
+  if (grab) grab.onclick = () => grabSelected();
+  const nzb = document.getElementById("nzb-btn");
+  if (nzb) nzb.onclick = () => downloadSelected();
+  const prev = document.getElementById("prev-btn");
+  if (prev) {
+    prev.onclick = () => {
+      const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
+      state.offset = Math.max(0, state.offset - limit);
+      loadItems(false);
+    };
+  }
+  const next = document.getElementById("next-btn");
+  if (next) {
+    next.onclick = () => {
+      const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
+      state.offset += limit;
+      loadItems(false);
+    };
+  }
+  bindBookEvents();
+}
+
+function musicFormatSelect() {
+  return `
+    <label>Format
+      <select id="music-format">
+        <option value="all" ${state.musicFormat === "all" ? "selected" : ""}>Alle Formate</option>
+        <option value="mp3" ${state.musicFormat === "mp3" ? "selected" : ""}>MP3</option>
+        <option value="lossless" ${state.musicFormat === "lossless" ? "selected" : ""}>Lossless</option>
+        <option value="video" ${state.musicFormat === "video" ? "selected" : ""}>Video</option>
+        <option value="other" ${state.musicFormat === "other" ? "selected" : ""}>Sonstiges</option>
+      </select>
+    </label>
+  `;
+}
+
+function genreChips() {
+  const genres = (state.meta && state.meta.genres) || [];
+  if (!genres.length) return "";
+  return `
+    <div class="genre-row">
+      <button type="button" data-genre="" class="${state.musicGenre ? "" : "active"}">Alle Stile</button>
+      ${genres.map((item) => `<button type="button" data-genre="${escapeHtml(item)}" class="${item === state.musicGenre ? "active" : ""}">${escapeHtml(item)}</button>`).join("")}
+    </div>
+  `;
+}
+
+function renderBooks() {
+  const languages = (state.meta && state.meta.languages) || [{ id: "de", name: "Deutsch" }];
   appEl.innerHTML = `
-    ${missing.length ? `<p class="hint">Bitte zuerst ${missing.join(" und ")} in den Einstellungen hinterlegen.</p>` : ""}
+    ${missingKeysHint()}
     <div class="card">
       <div class="toolbar">
         <label class="grow">Suche nach Autor, Titel oder ISBN
@@ -274,27 +482,15 @@ function renderBooks() {
             <option value="published" ${state.sort === "published" ? "selected" : ""}>Erscheinungsdatum</option>
           </select>
         </label>
-        <label>SABnzbd-Kategorie
-          <select id="category">
-            <option value="">Standard</option>
-            ${categories.map((item) => `<option value="${escapeHtml(item)}" ${item === state.category ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
-          </select>
-        </label>
+        ${categorySelect("category")}
         <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Schon geladene ausblenden</label>
       </div>
-      <div class="actions">
-        <button type="button" class="primary" id="grab-btn">Auswahl an SABnzbd</button>
-        <button type="button" id="nzb-btn">NZB / ZIP speichern</button>
-        <span class="hint">${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}</span>
-      </div>
+      ${listActions()}
     </div>
     <div class="book-list" id="book-list">
       ${state.loading ? `<p class="empty">Lade Bücher…</p>` : renderBookRows()}
     </div>
-    <div class="pager" style="margin-top:.8rem">
-      <button type="button" id="prev-btn" ${state.offset <= 0 ? "disabled" : ""}>Zurück</button>
-      <button type="button" id="next-btn" ${state.books.length === 0 ? "disabled" : ""}>Weitere</button>
-    </div>
+    ${listPager()}
   `;
 
   document.getElementById("search-btn").onclick = () => {
@@ -323,52 +519,130 @@ function renderBooks() {
     state.sort = event.target.value;
     loadBooks(true);
   };
-  document.getElementById("category").onchange = (event) => {
-    state.category = event.target.value;
+  bindListChrome();
+}
+
+function renderMusicSearch() {
+  appEl.innerHTML = `
+    ${missingKeysHint()}
+    <div class="card">
+      <div class="toolbar">
+        <label class="grow">Freie Suche
+          <input id="music-query" type="search" value="${escapeHtml(state.musicQuery)}" placeholder="z. B. Daft Punk Discovery" />
+        </label>
+        <button type="button" class="primary" id="search-btn">Suchen</button>
+        <button type="button" id="clear-btn">Zurücksetzen</button>
+      </div>
+      <div class="filters">
+        <label>Lied
+          <input id="music-track" type="search" value="${escapeHtml(state.musicTrack)}" placeholder="Titel des Liedes" />
+        </label>
+        <label>Interpret
+          <input id="music-artist" type="search" value="${escapeHtml(state.musicArtist)}" placeholder="Band oder Künstler" />
+        </label>
+        <label>Album
+          <input id="music-album" type="search" value="${escapeHtml(state.musicAlbum)}" placeholder="Albumname" />
+        </label>
+        <label>Stil
+          <input id="music-genre" type="search" value="${escapeHtml(state.musicGenre)}" placeholder="z. B. Jazz" />
+        </label>
+        <label>Jahr
+          <input id="music-year" type="search" value="${escapeHtml(state.musicYear)}" placeholder="z. B. 2024" />
+        </label>
+        ${musicFormatSelect()}
+        <label>Sortierung
+          <select id="sort">
+            <option value="listed" ${state.sort === "listed" ? "selected" : ""}>Neu im Indexer</option>
+            <option value="published" ${state.sort === "published" ? "selected" : ""}>Erscheinungsdatum</option>
+          </select>
+        </label>
+        ${categorySelect("category")}
+        <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Schon geladene ausblenden</label>
+      </div>
+      ${genreChips()}
+      ${listActions()}
+    </div>
+    <div class="book-list" id="book-list">
+      ${state.loading ? `<p class="empty">Lade Musik…</p>` : renderBookRows()}
+    </div>
+    ${listPager()}
+  `;
+
+  const readMusicFields = () => {
+    state.musicQuery = document.getElementById("music-query").value.trim();
+    state.musicTrack = document.getElementById("music-track").value.trim();
+    state.musicArtist = document.getElementById("music-artist").value.trim();
+    state.musicAlbum = document.getElementById("music-album").value.trim();
+    state.musicGenre = document.getElementById("music-genre").value.trim();
+    state.musicYear = document.getElementById("music-year").value.trim();
   };
-  document.getElementById("hide-grabbed").onchange = (event) => {
-    state.hideGrabbed = event.target.checked;
-    loadBooks(true);
+  document.getElementById("search-btn").onclick = () => {
+    readMusicFields();
+    loadMusic(true);
   };
-  document.getElementById("grab-btn").onclick = () => grabSelected();
-  document.getElementById("nzb-btn").onclick = () => downloadSelected();
-  document.getElementById("prev-btn").onclick = () => {
-    const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
-    state.offset = Math.max(0, state.offset - limit);
-    loadBooks(false);
+  ["music-query", "music-track", "music-artist", "music-album", "music-genre", "music-year"].forEach((id) => {
+    document.getElementById(id).addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        readMusicFields();
+        loadMusic(true);
+      }
+    });
+  });
+  document.getElementById("clear-btn").onclick = () => {
+    state.musicQuery = "";
+    state.musicTrack = "";
+    state.musicArtist = "";
+    state.musicAlbum = "";
+    state.musicGenre = "";
+    state.musicYear = "";
+    loadMusic(true);
   };
-  document.getElementById("next-btn").onclick = () => {
-    const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
-    state.offset += limit;
-    loadBooks(false);
+  document.getElementById("music-format").onchange = (event) => {
+    state.musicFormat = event.target.value;
+    loadMusic(true);
   };
-  bindBookEvents();
+  document.getElementById("sort").onchange = (event) => {
+    state.sort = event.target.value;
+    loadMusic(true);
+  };
+  document.querySelectorAll(".genre-row button").forEach((button) => {
+    button.onclick = () => {
+      state.musicGenre = button.dataset.genre || "";
+      loadMusic(true);
+    };
+  });
+  bindListChrome();
 }
 
 function renderBookRows() {
-  if (!state.books.length) return `<p class="empty">Keine Bücher gefunden.</p>`;
+  if (!state.books.length) return `<p class="empty">${isMusic() ? "Keine Musik gefunden." : "Keine Bücher gefunden."}</p>`;
   return state.books.map((item) => {
     const checked = state.selected.has(item.guid) ? "checked" : "";
     const cover = coverMarkup(item);
-    const dateLabel = state.sort === "published"
+    const dateLabel = state.sort === "published" && state.tab !== "current"
       ? (item.publishdate ? formatWhen(item.publishdate) : (item.year || formatWhen(item.pubdate)))
       : formatWhen(item.pubdate);
+    const heading = isMusic() ? musicHeading(item) : item.title;
     return `
       <article class="book ${checked ? "selected" : ""} ${item.grabbed ? "grabbed" : ""}" data-guid="${escapeHtml(item.guid)}">
         <input type="checkbox" ${checked} aria-label="${escapeHtml(item.title)}" />
         ${cover}
         <div>
-          <h2><button type="button" class="book-title">${escapeHtml(item.title)}</button></h2>
+          <h2><button type="button" class="book-title">${escapeHtml(heading || item.title)}</button></h2>
           <div class="meta">
-            ${item.author ? `<span>${escapeHtml(item.author)}</span>` : ""}
+            ${isMusic() && item.artist ? `<span>${escapeHtml(item.artist)}</span>` : ""}
+            ${!isMusic() && item.author ? `<span>${escapeHtml(item.author)}</span>` : ""}
+            ${isMusic() && item.track && item.track !== heading ? `<span>${escapeHtml(item.track)}</span>` : ""}
             ${item.year ? `<span>${escapeHtml(item.year)}</span>` : ""}
-            ${item.isbn ? `<span>ISBN ${escapeHtml(item.isbn)}</span>` : ""}
+            ${!isMusic() && item.isbn ? `<span>ISBN ${escapeHtml(item.isbn)}</span>` : ""}
             <span>${escapeHtml(dateLabel)}</span>
             ${item.size ? `<span>${formatSize(item.size)}</span>` : ""}
           </div>
           <div class="tags">
             ${item.category ? `<span class="tag">${escapeHtml(item.category)}</span>` : ""}
-            ${item.language ? `<span class="tag">${escapeHtml(item.language)}</span>` : ""}
+            ${!isMusic() && item.language ? `<span class="tag">${escapeHtml(item.language)}</span>` : ""}
+            ${isMusic() && item.genre ? `<span class="tag">${escapeHtml(shortGenre(item.genre))}</span>` : ""}
+            ${isMusic() && item.label ? `<span class="tag">${escapeHtml(item.label)}</span>` : ""}
             ${item.grabbed ? `<span class="tag">schon geladen${item.grabbed_when ? " · " + escapeHtml(formatWhen(item.grabbed_when)) : ""}</span>` : ""}
           </div>
         </div>
@@ -453,6 +727,11 @@ function restartCoverSearch(wrap, item) {
   if (item.title) params.set("t", item.title);
   if (item.guid) params.set("guid", item.guid);
   if (item.isbn) params.set("isbn", item.isbn);
+  if (item.media === "music" || isMusic()) {
+    params.set("media", "music");
+    if (item.artist) params.set("artist", item.artist);
+    if (item.album) params.set("album", item.album);
+  }
   if (item.cover) params.set("u", item.cover);
   if (wrap.dataset.source) params.set("skip", wrap.dataset.source);
   params.set("refresh", "1");
@@ -571,13 +850,14 @@ function closeBookDetails() {
 
 async function openBookDetails(item, coverImg) {
   closeBookDetails();
+  const music = item.media === "music" || isMusic();
   const modal = document.createElement("div");
   modal.id = "details-modal";
   modal.className = "modal";
   modal.innerHTML = `
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="details-title">
       <div class="modal-head">
-        <h2 id="details-title">${escapeHtml(item.booktitle || item.title || "Details")}</h2>
+        <h2 id="details-title">${escapeHtml(item.album || item.booktitle || item.title || "Details")}</h2>
         <button type="button" class="ghost modal-close">Schliessen</button>
       </div>
       <p class="hint">Lade Informationen…</p>
@@ -599,6 +879,11 @@ async function openBookDetails(item, coverImg) {
   if (item.guid) params.set("guid", item.guid);
   if (item.title) params.set("title", item.title);
   if (item.isbn) params.set("isbn", item.isbn);
+  if (music) {
+    params.set("media", "music");
+    if (item.artist) params.set("artist", item.artist);
+    if (item.album) params.set("album", item.album);
+  }
   let data = {};
   try {
     data = await api(`/api/details?${params.toString()}`);
@@ -609,31 +894,35 @@ async function openBookDetails(item, coverImg) {
   const cover = data.cover_proxy || item.cover_proxy || (coverImg && coverImg.src) || "";
   const description = data.description || "";
   const subjects = (data.subjects || []).filter(Boolean).join(", ");
+  const heading = music
+    ? (data.album || item.album || data.booktitle || item.booktitle || data.title || item.title || "Details")
+    : (data.booktitle || item.booktitle || data.title || item.title || "Details");
   modal.querySelector(".modal-card").innerHTML = `
     <div class="modal-head">
-      <h2 id="details-title">${escapeHtml(data.booktitle || item.booktitle || data.title || item.title || "Details")}</h2>
+      <h2 id="details-title">${escapeHtml(heading)}</h2>
       <button type="button" class="ghost modal-close">Schliessen</button>
     </div>
     <div class="details-layout">
       ${cover ? `<img class="details-cover" src="${escapeHtml(cover)}" alt="" />` : `<div class="cover placeholder missing">Kein Cover</div>`}
       <dl class="details-list">
-        ${detailRow("Buchtitel", data.booktitle && data.booktitle !== (data.title || item.title) ? data.booktitle : (item.booktitle && item.booktitle !== item.title ? item.booktitle : ""))}
+        ${music ? detailRow("Album", data.album || item.album) : detailRow("Buchtitel", data.booktitle && data.booktitle !== (data.title || item.title) ? data.booktitle : (item.booktitle && item.booktitle !== item.title ? item.booktitle : ""))}
         ${detailRow("Titel", data.title || item.title)}
-        ${detailRow("Name", !data.booktitle && data.name ? data.name : "")}
-        ${detailRow("Autor", data.author || item.author)}
-        ${detailRow("ISBN", data.isbn || item.isbn)}
-        ${detailRow("Verlag", data.publisher || item.publisher)}
-        ${detailRow("Sprache", data.language || item.language)}
+        ${music ? "" : detailRow("Name", !data.booktitle && data.name ? data.name : "")}
+        ${music ? detailRow("Interpret", data.artist || item.artist || data.author || item.author) : detailRow("Autor", data.author || item.author)}
+        ${music ? detailRow("Lied", data.track || item.track) : ""}
+        ${music ? "" : detailRow("ISBN", data.isbn || item.isbn)}
+        ${music ? detailRow("Label", data.label || item.label) : detailRow("Verlag", data.publisher || item.publisher)}
+        ${music ? detailRow("Stil", data.genre || item.genre) : detailRow("Sprache", data.language || item.language)}
         ${detailRow("Jahr", data.year || item.year)}
-        ${detailRow("Ausgabe", data.issue)}
+        ${music ? "" : detailRow("Ausgabe", data.issue)}
         ${detailRow("Datum", data.date || data.publishdate || item.publishdate)}
-        ${detailRow("Seiten", data.pages || item.pages)}
+        ${music ? "" : detailRow("Seiten", data.pages || item.pages)}
         ${detailRow("Kategorie", data.category || item.category)}
         ${detailRow("Grösse", formatSize(data.size || item.size))}
         ${detailRow("Dateien", data.files || item.files ? String(data.files || item.files) : "")}
         ${detailRow("Zugriffe", data.grabs || item.grabs ? String(data.grabs || item.grabs) : "")}
         ${detailRow("Im Indexer", formatWhen(data.pubdate || item.pubdate))}
-        ${detailRow("Themen", subjects)}
+        ${music ? "" : detailRow("Themen", subjects)}
         ${detailRow("Quelle", data.source)}
       </dl>
     </div>
@@ -675,15 +964,13 @@ function bindCoverPreview(wrap) {
 }
 
 function renderCurrent() {
+  if (isMusic()) {
+    renderMusicCurrent();
+    return;
+  }
   const languages = (state.meta && state.meta.languages) || [{ id: "de", name: "Deutsch" }];
-  const categories = (state.meta && state.meta.categories) || [];
-  const settings = (state.meta && state.meta.settings) || {};
-  const missing = [];
-  if (!settings.indexer_api_key_set) missing.push("Indexer-API-Key");
-  if (!settings.sabnzbd_api_key_set) missing.push("SABnzbd-API-Key");
-
   appEl.innerHTML = `
-    ${missing.length ? `<p class="hint">Bitte zuerst ${missing.join(" und ")} in den Einstellungen hinterlegen.</p>` : ""}
+    ${missingKeysHint()}
     <div class="card">
       <div class="filters">
         <label>Sprache
@@ -697,27 +984,15 @@ function renderCurrent() {
             <option value="all" ${state.kind === "all" ? "selected" : ""}>Alle Bücher</option>
           </select>
         </label>
-        <label>SABnzbd-Kategorie
-          <select id="category">
-            <option value="">Standard</option>
-            ${categories.map((item) => `<option value="${escapeHtml(item)}" ${item === state.category ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
-          </select>
-        </label>
+        ${categorySelect("category")}
         <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Schon geladene ausblenden</label>
       </div>
-      <div class="actions">
-        <button type="button" class="primary" id="grab-btn">Auswahl an SABnzbd</button>
-        <button type="button" id="nzb-btn">NZB / ZIP speichern</button>
-        <span class="hint">${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}</span>
-      </div>
+      ${listActions()}
     </div>
     <div class="book-list" id="book-list">
       ${state.loading ? `<p class="empty">Lade aktuelle Bücher…</p>` : renderBookRows()}
     </div>
-    <div class="pager" style="margin-top:.8rem">
-      <button type="button" id="prev-btn" ${state.offset <= 0 ? "disabled" : ""}>Zurück</button>
-      <button type="button" id="next-btn" ${state.books.length === 0 ? "disabled" : ""}>Weitere</button>
-    </div>
+    ${listPager()}
   `;
 
   document.getElementById("language").onchange = (event) => {
@@ -728,26 +1003,31 @@ function renderCurrent() {
     state.kind = event.target.value;
     loadBooks(true);
   };
-  document.getElementById("category").onchange = (event) => {
-    state.category = event.target.value;
+  bindListChrome();
+}
+
+function renderMusicCurrent() {
+  appEl.innerHTML = `
+    ${missingKeysHint()}
+    <div class="card">
+      <p class="hint">Die neuesten Musik-Veröffentlichungen vom Indexer. Hörbücher bleiben aussen vor.</p>
+      <div class="filters">
+        ${musicFormatSelect()}
+        ${categorySelect("category")}
+        <label class="checkline"><input id="hide-grabbed" type="checkbox" ${state.hideGrabbed ? "checked" : ""} /> Schon geladene ausblenden</label>
+      </div>
+      ${listActions()}
+    </div>
+    <div class="book-list" id="book-list">
+      ${state.loading ? `<p class="empty">Lade aktuelle Musik…</p>` : renderBookRows()}
+    </div>
+    ${listPager()}
+  `;
+  document.getElementById("music-format").onchange = (event) => {
+    state.musicFormat = event.target.value;
+    loadMusic(true);
   };
-  document.getElementById("hide-grabbed").onchange = (event) => {
-    state.hideGrabbed = event.target.checked;
-    loadBooks(true);
-  };
-  document.getElementById("grab-btn").onclick = () => grabSelected();
-  document.getElementById("nzb-btn").onclick = () => downloadSelected();
-  document.getElementById("prev-btn").onclick = () => {
-    const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
-    state.offset = Math.max(0, state.offset - limit);
-    loadBooks(false);
-  };
-  document.getElementById("next-btn").onclick = () => {
-    const limit = (state.meta && state.meta.settings && state.meta.settings.page_size) || 50;
-    state.offset += limit;
-    loadBooks(false);
-  };
-  bindBookEvents();
+  bindListChrome();
 }
 
 function renderSettings() {
@@ -782,8 +1062,11 @@ function renderSettings() {
           <label>API-Key
             <input id="sab-key" type="password" placeholder="${settings.sabnzbd_api_key_set ? "gesetzt" : "API-Key"}" />
           </label>
-          <label>Standardkategorie
+          <label>Kategorie Bücher
             <input id="sab-cat" type="text" value="${escapeHtml(settings.sabnzbd_category || "")}" placeholder="z. B. books" />
+          </label>
+          <label>Kategorie Musik
+            <input id="sab-music-cat" type="text" value="${escapeHtml(settings.sabnzbd_music_category || "")}" placeholder="z. B. music" />
           </label>
         </div>
         <div class="actions" style="margin-top:.8rem">
@@ -886,6 +1169,7 @@ function settingsPayload() {
     sabnzbd_url: document.getElementById("sab-url").value.trim(),
     sabnzbd_api_key: document.getElementById("sab-key").value.trim(),
     sabnzbd_category: document.getElementById("sab-cat").value.trim(),
+    sabnzbd_music_category: document.getElementById("sab-music-cat").value.trim(),
     language: document.getElementById("default-language").value,
     page_size: Number(document.getElementById("page-size").value || 50),
     oidc_enabled: document.getElementById("oidc-enabled").checked,
@@ -1101,21 +1385,47 @@ async function renderHistory() {
   appEl.innerHTML = `<p class="empty">Lade Verlauf…</p>`;
   try {
     const data = await api("/api/history");
-    const items = data.items || [];
-    if (!items.length) {
-      appEl.innerHTML = `<p class="empty">Noch nichts an SABnzbd übergeben.</p>`;
-      return;
-    }
+    const items = (data.items || []).filter((item) => {
+      if (state.historyMedia === "all") return true;
+      const media = item.media === "music" ? "music" : "book";
+      return media === state.historyMedia;
+    });
     appEl.innerHTML = `
       <div class="card">
-        <table class="history-table">
-          <thead><tr><th>Zeit</th><th>Titel</th><th>Autor</th><th>ISBN</th><th>Kategorie</th></tr></thead>
-          <tbody>
-            ${items.map((item) => `<tr><td>${escapeHtml(formatWhen(item.when))}</td><td>${escapeHtml(item.booktitle || item.title || "")}</td><td>${escapeHtml(item.author || "")}</td><td>${escapeHtml(item.isbn || "")}</td><td>${escapeHtml(item.category || "")}</td></tr>`).join("")}
-          </tbody>
-        </table>
+        <div class="filters">
+          <label>Bereich
+            <select id="history-media">
+              <option value="all" ${state.historyMedia === "all" ? "selected" : ""}>Alles</option>
+              <option value="book" ${state.historyMedia === "book" ? "selected" : ""}>Bücher</option>
+              <option value="music" ${state.historyMedia === "music" ? "selected" : ""}>Musik</option>
+            </select>
+          </label>
+        </div>
+        ${items.length ? `
+        <div class="table-wrap">
+          <table class="history-table">
+            <thead><tr><th>Zeit</th><th>Bereich</th><th>Titel</th><th>Interpret / Autor</th><th>Album / ISBN</th><th>Kategorie</th></tr></thead>
+            <tbody>
+              ${items.map((item) => {
+                const music = item.media === "music";
+                return `<tr>
+                  <td>${escapeHtml(formatWhen(item.when))}</td>
+                  <td>${music ? "Musik" : "Buch"}</td>
+                  <td>${escapeHtml(music ? (item.album || item.title || "") : (item.booktitle || item.title || ""))}</td>
+                  <td>${escapeHtml(music ? (item.artist || item.author || "") : (item.author || ""))}</td>
+                  <td>${escapeHtml(music ? (item.album || "") : (item.isbn || ""))}</td>
+                  <td>${escapeHtml(item.category || "")}</td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>` : `<p class="empty">Noch nichts an SABnzbd übergeben.</p>`}
       </div>
     `;
+    document.getElementById("history-media").onchange = (event) => {
+      state.historyMedia = event.target.value;
+      renderHistory();
+    };
   } catch (error) {
     flash(error.message);
   }
@@ -1124,22 +1434,35 @@ async function renderHistory() {
 function render() {
   if (state.tab === "settings") {
     if (!isAdmin()) {
-      state.tab = "books";
-      renderBooks();
+      state.tab = isMusic() ? "music" : "books";
+      if (isMusic()) renderMusicSearch();
+      else renderBooks();
       return;
     }
     renderSettings();
   } else if (state.tab === "users") {
     if (!isAdmin()) {
-      state.tab = "books";
-      renderBooks();
+      state.tab = isMusic() ? "music" : "books";
+      if (isMusic()) renderMusicSearch();
+      else renderBooks();
       return;
     }
     renderUsers();
   } else if (state.tab === "history") renderHistory();
   else if (state.tab === "profile") renderProfile();
   else if (state.tab === "books") renderBooks();
+  else if (state.tab === "music") renderMusicSearch();
   else renderCurrent();
+}
+
+function shortGenre(value) {
+  return String(value || "").split(",")[0].trim();
+}
+
+function musicHeading(item) {
+  const album = String(item.album || "").trim();
+  if (album.length >= 3 && !/^\d+$/.test(album)) return album;
+  return item.track || item.title || album;
 }
 
 function escapeHtml(value) {
@@ -1153,10 +1476,12 @@ function escapeHtml(value) {
 (async function init() {
   try {
     await loadMeta();
-    document.querySelectorAll(".tabs button").forEach((item) => item.classList.toggle("active", item.dataset.tab === state.tab));
+    document.body.classList.toggle("media-music", isMusic());
+    document.body.classList.toggle("media-books", !isMusic());
+    syncTabs();
     render();
     if (state.meta.settings && state.meta.settings.indexer_api_key_set) {
-      await loadBooks(true);
+      await loadItems(true);
     }
   } catch (error) {
     flash(error.message);

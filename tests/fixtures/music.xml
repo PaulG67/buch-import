@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/">
+  <channel>
+    <newznab:response offset="0" total="3"/>
+    <item>
+      <title>Daft Punk - Random Access Memories (2013) FLAC</title>
+      <guid>guid-music-new</guid>
+      <pubDate>Thu, 24 Dec 2026 12:00:00 +0000</pubDate>
+      <category>Audio &gt; Lossless</category>
+      <enclosure url="https://treasure-maps.com/nzb/music-new" length="420000000" type="application/x-nzb"/>
+      <newznab:attr name="category" value="3040"/>
+      <newznab:attr name="coverurl" value="https://picbit.io/music_ram.webp"/>
+      <newznab:attr name="size" value="420000000"/>
+    </item>
+    <item>
+      <title>Ein Hoerbuch Beispiel</title>
+      <guid>guid-audiobook</guid>
+      <pubDate>Wed, 23 Dec 2026 12:00:00 +0000</pubDate>
+      <category>Audio &gt; Audiobook</category>
+      <enclosure url="https://treasure-maps.com/nzb/audiobook" length="120000000" type="application/x-nzb"/>
+      <newznab:attr name="category" value="3030"/>
+      <newznab:attr name="size" value="120000000"/>
+    </item>
+    <item>
+      <title>Nina Beispiel - Nachtlied SINGLE MP3</title>
+      <guid>guid-music-old</guid>
+      <pubDate>Tue, 22 Dec 2026 12:00:00 +0000</pubDate>
+      <category>Audio &gt; MP3</category>
+      <enclosure url="https://treasure-maps.com/nzb/music-old" length="80000000" type="application/x-nzb"/>
+      <newznab:attr name="category" value="3010"/>
+      <newznab:attr name="artist" value="Nina Beispiel"/>
+      <newznab:attr name="album" value="Nachtlied"/>
+      <newznab:attr name="track" value="Nachtlied"/>
+      <newznab:attr name="genre" value="Pop"/>
+      <newznab:attr name="year" value="2024"/>
+      <newznab:attr name="size" value="80000000"/>
+    </item>
+  </channel>
+</rss>

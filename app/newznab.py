@@ -14,7 +14,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 from urllib.request import Request, urlopen
 
-USER_AGENT = "buch-import/1.3"
+USER_AGENT = "buch-import/1.4"
 COVER_ATTRS = ("coverurl", "cover", "thumbnail", "thumb", "image", "artwork")
 IMG_SRC_RE = re.compile(r"""(?:<img[^>]+src|url)\s*=\s*["']([^"']+)["']""", re.I)
 NO_COVER_RE = re.compile(r"no[-_]?cover|placeholder|default[-_]?cover", re.I)
@@ -38,6 +38,15 @@ LANG_TOKENS = {
     "nl": ("nl", "dutch", "niederländisch", "niederlaendisch"),
 }
 KIND_SUFFIX = {"mags": "10", "ebook": "20", "comics": "30"}
+MUSIC_FORMATS = {
+    "all": ("3010", "3020", "3040", "3050"),
+    "mp3": ("3010",),
+    "lossless": ("3040",),
+    "video": ("3020",),
+    "other": ("3050",),
+}
+AUDIOBOOK_MARKERS = ("audiobook", "hörbuch", "hoerbuch")
+MUSIC_YEAR_RE = re.compile(r"(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)")
 
 
 class IndexerError(Exception):
@@ -95,6 +104,8 @@ def fetch_caps(base_url: str, api_key: str = "") -> dict[str, Any]:
         "categories": categories,
         "languages": languages_from_categories(categories),
         "book_categories": book_categories(categories),
+        "music_categories": music_categories(categories),
+        "music_search": bool(((searching.get("music-search") or searching.get("audio-search") or {}).get("available"))),
     }
 
 
@@ -147,6 +158,84 @@ def book_categories(categories: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if "book" in name or cid.startswith("7"):
             result.append(cat)
     return result
+
+
+def music_categories(categories: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    result = []
+    for cat in categories:
+        name = (cat.get("name") or "").lower()
+        cid = str(cat.get("id") or "")
+        if cid.startswith("3") or name == "audio" or name.startswith("audio "):
+            result.append(cat)
+    return result
+
+
+def music_formats_for(caps: dict[str, Any], audio_format: str) -> list[str]:
+    wanted = MUSIC_FORMATS.get(audio_format) or MUSIC_FORMATS["all"]
+    music = caps.get("music_categories") or music_categories(caps.get("categories") or [])
+    ids: list[str] = []
+    for cat in music:
+        for sub in cat.get("subcats") or []:
+            sid = str(sub.get("id") or "")
+            sname = (sub.get("name") or "").lower()
+            if any(marker in sname for marker in AUDIOBOOK_MARKERS):
+                continue
+            if sid in wanted or (audio_format == "all" and sid.startswith("30") and sid not in {"3030", "3130", "3230", "3330"}):
+                ids.append(sid)
+        cid = str(cat.get("id") or "")
+        if not ids and cid:
+            ids.append(cid)
+    return _unique(ids or list(wanted))
+
+
+def parse_music_release(title: str) -> dict[str, str]:
+    text = (title or "").replace("_", " ").replace("–", "-").replace("—", "-").strip()
+    year = ""
+    year_match = MUSIC_YEAR_RE.search(text)
+    if year_match:
+        year = year_match.group(1)
+    cleaned = re.sub(r"\.(WEB|FLAC|MP3|CD|VINYL|REPACK|PROPER|READNFO|INTERNAL).*$", "", text, flags=re.I)
+    cleaned = cleaned.replace(".", " ")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    artist = ""
+    album = ""
+    track = ""
+    if " - " in cleaned:
+        left, right = cleaned.split(" - ", 1)
+        artist = left.strip(" -")
+        album = re.sub(r"\((?:19|20)\d{2}\)", "", right).strip(" -")
+    elif "-" in cleaned:
+        parts = [part.strip() for part in cleaned.split("-") if part.strip()]
+        if len(parts) >= 2:
+            artist = parts[0]
+            album = parts[1]
+    album = _clean_music_album(album)
+    artist = re.sub(r"\s+", " ", artist).strip(" -")
+    if re.search(r"\bSINGLE\b", text, re.I) and album:
+        track = album
+    if not album:
+        album = _clean_music_album(cleaned)
+    return {"artist": artist, "album": album, "track": track, "year": year, "raw": text}
+
+
+def _clean_music_album(value: str) -> str:
+    album = value or ""
+    album = re.sub(r"\((?:19|20)\d{2}\)", "", album)
+    album = re.sub(r"\[[^\]]*\]", "", album)
+    album = re.sub(r"\((?:WEB|FLAC|MP3|CD|VINYL)\)", "", album, flags=re.I)
+    album = re.sub(r"\([A-Z0-9]{3,12}\)", "", album)
+    album = re.sub(r"\(?\s*\d+\s*bit[^)]*kHz\)?", "", album, flags=re.I)
+    album = re.sub(
+        r"\b(?:FLAC|MP3|WEB|CD|VINYL|REPACK|PROPER|SINGLE|READNFO|INTERNAL|\d+\s*BIT)\b",
+        "",
+        album,
+        flags=re.I,
+    )
+    album = album.replace("-", " ")
+    album = re.sub(r"\(\s*\)", "", album)
+    album = re.sub(r"\s+", " ", album).strip(" -.")
+    album = re.sub(r"\s+(?:19|20)\d{2}(?:\s+[A-Z0-9]{2,8})?$", "", album)
+    return album.strip(" -.")
 
 
 def categories_for(caps: dict[str, Any], language: str, kind: str) -> list[str]:
@@ -274,6 +363,107 @@ def search_books(
         "isbn": isbn,
         "search": used,
     }
+
+
+def search_music(
+    base_url: str,
+    api_key: str,
+    caps: dict[str, Any],
+    query: str = "",
+    artist: str = "",
+    album: str = "",
+    track: str = "",
+    genre: str = "",
+    year: str = "",
+    audio_format: str = "all",
+    offset: int = 0,
+    limit: int = 50,
+    sort: str = "listed",
+) -> dict[str, Any]:
+    if not api_key:
+        raise IndexerError("Indexer-API-Key fehlt")
+    cats = music_formats_for(caps, audio_format or "all")
+    limit = max(1, min(int(limit or 50), int(caps.get("max_limit") or 100), 100))
+    offset = max(0, int(offset or 0))
+    searching = caps.get("searching") or {}
+    music_search = searching.get("music-search") or searching.get("audio-search") or {}
+    params_supported = set(music_search.get("params") or [])
+    use_music = bool(music_search.get("available", True))
+    search_type = "music" if use_music else "search"
+
+    fields = {
+        "artist": (artist or "").strip(),
+        "album": (album or "").strip(),
+        "track": (track or "").strip(),
+        "genre": (genre or "").strip(),
+        "year": (year or "").strip(),
+    }
+    query = (query or "").strip()
+    attempts: list[dict[str, str]] = []
+    specific = {key: value for key, value in fields.items() if value and (not params_supported or key in params_supported or key == "genre")}
+    if specific and use_music:
+        attempt = {"t": search_type, **specific}
+        if query:
+            attempt["q"] = query
+        attempts.append(attempt)
+    combined = " ".join(part for part in [query, fields["artist"], fields["album"], fields["track"], fields["genre"], fields["year"]] if part)
+    if combined:
+        if use_music:
+            attempts.append({"t": search_type, "q": combined})
+        attempts.append({"t": "search", "q": combined})
+    else:
+        attempts.append({"t": search_type})
+        if use_music:
+            attempts.append({"t": "search"})
+
+    last_error = None
+    parsed = {"items": [], "total": 0, "offset": offset}
+    used = attempts[0]
+    for attempt in attempts:
+        used = attempt
+        try:
+            parsed = _run_search(base_url, api_key, attempt, cats, offset, limit)
+        except IndexerError as exc:
+            last_error = exc
+            continue
+        if parsed["items"] or not combined:
+            break
+    if last_error and not parsed["items"] and combined and used is attempts[-1]:
+        raise last_error
+
+    items = [_enrich_music_item(item) for item in parsed["items"]]
+    items = [item for item in items if not _is_audiobook(item)]
+    items = sort_items(items, sort)
+    return {
+        "items": items,
+        "total": parsed.get("total") or len(items),
+        "offset": offset,
+        "limit": limit,
+        "categories": cats,
+        "query": combined,
+        "search": used,
+    }
+
+
+def _enrich_music_item(item: dict[str, Any]) -> dict[str, Any]:
+    row = dict(item)
+    parsed = parse_music_release(row.get("title") or "")
+    row["artist"] = row.get("artist") or parsed.get("artist") or ""
+    row["album"] = row.get("album") or parsed.get("album") or ""
+    row["track"] = row.get("track") or parsed.get("track") or ""
+    row["year"] = row.get("year") or parsed.get("year") or ""
+    row["author"] = row.get("author") or row["artist"]
+    row["booktitle"] = row.get("album") or row.get("booktitle") or ""
+    row["media"] = "music"
+    return row
+
+
+def _is_audiobook(item: dict[str, Any]) -> bool:
+    category = (item.get("category") or "").lower()
+    ids = [str(value) for value in (item.get("category_ids") or [])]
+    if any(marker in category for marker in AUDIOBOOK_MARKERS):
+        return True
+    return any(value.endswith("030") and value.startswith("3") for value in ids)
 
 
 def sort_items(items: list[dict[str, Any]], sort: str) -> list[dict[str, Any]]:
@@ -421,12 +611,17 @@ def parse_item(item: ET.Element) -> dict[str, Any]:
     return {
         "guid": guid,
         "title": title,
-        "author": attrs.get("author") or "",
+        "author": attrs.get("author") or attrs.get("artist") or "",
         "booktitle": attrs.get("booktitle") or attrs.get("title") or "",
         "isbn": attrs.get("isbn") or attrs.get("isbn_13") or "",
-        "publisher": attrs.get("publisher") or "",
+        "publisher": attrs.get("publisher") or attrs.get("label") or "",
         "language": attrs.get("language") or "",
-        "year": year,
+        "year": year or attrs.get("year") or "",
+        "artist": attrs.get("artist") or attrs.get("author") or "",
+        "album": attrs.get("album") or "",
+        "genre": attrs.get("genre") or "",
+        "label": attrs.get("label") or attrs.get("publisher") or "",
+        "track": attrs.get("track") or "",
         "pages": attrs.get("pages") or "",
         "cover": _cover_from_item(item, attrs),
         "category": _child_text(item, "category") or "",

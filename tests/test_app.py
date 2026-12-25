@@ -220,3 +220,86 @@ def test_cover_refresh_and_title_details(tmp_path, monkeypatch):
     assert data["publisher"] == "Beispiel Verlag"
     assert data["issue"] == "12"
     assert data["subjects"] == ["Freizeit"]
+
+
+def test_music_list_and_settings_category(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    saved = client.post(
+        "/api/settings",
+        json={
+            "indexer_preset": "treasure-maps",
+            "indexer_api_key": "secret-key",
+            "sabnzbd_url": "http://127.0.0.1:8080",
+            "sabnzbd_api_key": "sab-key",
+            "sabnzbd_category": "books",
+            "sabnzbd_music_category": "music",
+            "language": "de",
+        },
+    )
+    assert saved.status_code == 200
+    assert saved.get_json()["sabnzbd_music_category"] == "music"
+
+    def fake_search(*_args, **_kwargs):
+        return {
+            "items": [
+                {
+                    "guid": "music-1",
+                    "title": "Daft Punk - Discovery",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "cover": "https://picbit.io/music_discovery.webp",
+                    "media": "music",
+                },
+                {
+                    "guid": "music-2",
+                    "title": "Nina Beispiel - Nachtlied",
+                    "artist": "Nina Beispiel",
+                    "album": "Nachtlied",
+                    "cover": "",
+                    "media": "music",
+                },
+            ],
+            "total": 2,
+            "offset": 0,
+            "limit": 50,
+        }
+
+    monkeypatch.setattr("app.main._caps", lambda _settings: {"max_limit": 100, "music_search": True})
+    monkeypatch.setattr("app.main.search_music", fake_search)
+    response = client.get("/api/music?hide_grabbed=0&artist=Daft+Punk")
+    assert response.status_code == 200
+    items = response.get_json()["items"]
+    assert items[0]["media"] == "music"
+    assert items[0]["cover_proxy"].startswith("/api/cover?u=")
+    assert items[1]["cover_proxy"] == ""
+    assert "media=music" in items[1]["cover_fallback"]
+    assert "artist=Nina" in items[1]["cover_fallback"]
+
+    monkeypatch.setattr("app.main.lookup_music_info", lambda title, artist="", album="": {
+        "artist": artist or "Daft Punk",
+        "album": album or "Discovery",
+        "track": "",
+        "year": "2001",
+        "genre": "Electronic",
+        "label": "Virgin",
+        "description": "",
+        "source": "MusicBrainz",
+    })
+    monkeypatch.setattr("app.main.fetch_item_details", lambda *_args, **_kwargs: {
+        "title": "Daft Punk - Discovery",
+        "artist": "Daft Punk",
+        "album": "Discovery",
+        "description": "Daft Punk - Discovery",
+        "cover": "",
+    })
+    details = client.get("/api/details?media=music&guid=music-1&title=Daft+Punk+-+Discovery&artist=Daft+Punk&album=Discovery")
+    assert details.status_code == 200
+    data = details.get_json()
+    assert data["artist"] == "Daft Punk"
+    assert data["album"] == "Discovery"
+    assert data["genre"] == "Electronic"
+    assert data["year"] == "2001"
+    assert "media=music" in data["cover_proxy"]

@@ -28,6 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "sabnzbd_url": "",
     "sabnzbd_api_key": "",
     "sabnzbd_category": "",
+    "sabnzbd_music_category": "",
     "language": "de",
     "kind": "ebook",
     "hide_grabbed": True,
@@ -128,6 +129,8 @@ def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
             current[key] = payload[key]
     current["indexer_url"] = normalize_url(str(current.get("indexer_url") or ""))
     current["sabnzbd_url"] = normalize_url(str(current.get("sabnzbd_url") or ""))
+    current["sabnzbd_category"] = str(current.get("sabnzbd_category") or "").strip()
+    current["sabnzbd_music_category"] = str(current.get("sabnzbd_music_category") or "").strip()
     current["page_size"] = _clamp_int(current.get("page_size"), 10, 100, 50)
     current["hide_grabbed"] = bool(current.get("hide_grabbed"))
     current["oidc_enabled"] = bool(current.get("oidc_enabled"))

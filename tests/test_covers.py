@@ -1,4 +1,4 @@
-from app.covers import _slug_variants, lookup_publication_cover, lookup_publication_info, names_match, parse_release_title, pick_shopify_image
+from app.covers import _slug_variants, lookup_music_cover, lookup_publication_cover, lookup_publication_info, names_match, parse_release_title, pick_shopify_image
 
 
 def test_parse_magazine_and_newspaper_titles():
@@ -138,3 +138,14 @@ def test_lookup_publication_info_reads_openlibrary(monkeypatch):
     assert info["description"] == "Ein Fall in Teststadt."
     assert info["authors"] == ["Ina Beispiel"]
     assert info["subjects"] == ["Krimi"]
+
+
+def test_lookup_music_cover_uses_cover_art_archive(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "app.covers._musicbrainz_release",
+        lambda artist, album, title: {"id": "rel-1", "title": album or title, "release-group": {"id": "grp-1"}},
+    )
+    monkeypatch.setattr("app.covers._url_is_image", lambda url: "front-500" in url)
+    cover = lookup_music_cover("Daft Punk - Discovery", "Daft Punk", "Discovery")
+    assert cover == "https://coverartarchive.org/release/rel-1/front-500"

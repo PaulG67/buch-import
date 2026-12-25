@@ -35,6 +35,20 @@ def test_known_match_by_isbn_and_title(tmp_path, monkeypatch):
     assert by_title is not None
     unknown = known_match({"guid": "z", "booktitle": "Anderes Buch", "author": "Ada Autor"})
     assert unknown is None
+    add_history(
+        [
+            {
+                "guid": "music-guid",
+                "title": "Daft Punk - Discovery",
+                "artist": "Daft Punk",
+                "album": "Discovery",
+                "media": "music",
+                "when": "2026-12-24T12:00:00+00:00",
+            }
+        ]
+    )
+    assert known_match({"guid": "other", "media": "music", "artist": "Daft Punk", "album": "Discovery"})
+    assert known_match({"guid": "book-guid", "booktitle": "Discovery", "author": "Daft Punk"}) is None
     marked = mark_known({"guid": "new-guid", "isbn": "9783866801929", "title": "Neu"})
     assert marked["grabbed"] is True
     assert already_known([{"guid": "new-guid", "isbn": "9783866801929"}])

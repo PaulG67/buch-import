@@ -5,8 +5,16 @@
   <searching>
     <search available="yes" supportedParams="q"/>
     <book-search available="yes" supportedParams="q,author,publisher,isbn,isbn_13"/>
+    <music-search available="yes" supportedParams="q,artist,album,label,track,year,genre"/>
   </searching>
   <categories>
+    <category id="3000" name="Audio">
+      <subcat id="3010" name="MP3"/>
+      <subcat id="3020" name="Video"/>
+      <subcat id="3030" name="Audiobook"/>
+      <subcat id="3040" name="Lossless"/>
+      <subcat id="3050" name="Other"/>
+    </category>
     <category id="7000" name="Books">
       <subcat id="7010" name="Mags"/>
       <subcat id="7020" name="Ebook"/>

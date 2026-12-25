@@ -9,13 +9,13 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/PaulG67/buch-import/issues</Support>
   <Project>https://github.com/PaulG67/buch-import</Project>
-  <Overview>Buecher vom Usenet-Indexer suchen, nach Sprache filtern und NZB-Dateien an SABnzbd uebergeben. Treasure Maps ist voreingestellt. Bereits uebergebene Buecher merkt sich die App und weist beim erneuten Senden darauf hin. Benutzerverwaltung mit Passwort und Pocket ID / OIDC.&#13;
+  <Overview>Buecher und Musik vom Usenet-Indexer suchen und NZB-Dateien an SABnzbd uebergeben. Buecher und Musik sind getrennt. Musik laesst sich nach Lied, Interpret, Album, Stil und Aktualitaet suchen. Treasure Maps ist voreingestellt. Bereits uebergebene Titel merkt sich die App und weist beim erneuten Senden darauf hin. Benutzerverwaltung mit Passwort und Pocket ID / OIDC.&#13;
 &#13;
 SETUP: bash &lt;(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-import/main/unraid/install-template.sh)&#13;
 Danach Docker - Container hinzufuegen - Template buch-import.&#13;
 WebUI: http://UNRAID-IP:8796&#13;
 Updates: Docker - buch-import - Force Update. Neue Felder nur mit Edit - Apply. Nicht ins Internet freigeben.</Overview>
-  <Category>MediaApp:Books Tools:Utilities</Category>
+  <Category>MediaApp:Books MediaApp:Music Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8796]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/PaulG67/buch-import/main/unraid/my-buch-import.xml</TemplateURL>
   <Icon>https://raw.githubusercontent.com/PaulG67/buch-import/main/icon.png</Icon>

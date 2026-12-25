@@ -11,19 +11,24 @@
   <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="stylesheet" href="/static/styles.css?v={{ version }}" />
 </head>
-<body>
+<body class="media-books">
   <div class="wrap">
     <header>
       <img src="/static/icon.svg" alt="" width="48" height="48" />
       <div>
         <h1>Buch-Import</h1>
-        <p>Bücher vom Usenet-Indexer an SABnzbd · Version {{ version }}</p>
+        <p>Bücher und Musik vom Usenet-Indexer an SABnzbd · Version {{ version }}</p>
       </div>
       <div class="header-meta" id="header-meta"></div>
     </header>
+    <div class="media-switch" role="tablist" aria-label="Bereich">
+      <button type="button" data-media="books" class="active">Bücher</button>
+      <button type="button" data-media="music">Musik</button>
+    </div>
     <nav class="tabs">
       <button type="button" data-tab="current" class="active">Aktuell</button>
-      <button type="button" data-tab="books">Bücher</button>
+      <button type="button" data-tab="books" data-books-tab>Bücher</button>
+      <button type="button" data-tab="music" data-music-tab hidden>Musik</button>
       <button type="button" data-tab="history">Verlauf</button>
       <button type="button" data-tab="profile">Profil</button>
       <button type="button" data-tab="users" class="admin-only" hidden>Benutzer</button>

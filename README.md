@@ -1,12 +1,14 @@
 # Buch-Import
 
-Bücher von einem Usenet-Indexer suchen und die NZB-Dateien an SABnzbd übergeben.
+Bücher und Musik von einem Usenet-Indexer suchen und die NZB-Dateien an SABnzbd übergeben.
 
-Die Liste ist nach Datum sortiert. Du kannst nach Autor, Titel oder ISBN suchen, ein oder mehrere Bücher wählen und die NZB-Datei oder ein ZIP aller NZBs an SABnzbd schicken. Die Kategorie kommt aus SABnzbd und ist in der Oberfläche wählbar.
+Oben wechselst du zwischen **Bücher** und **Musik**. Die beiden Bereiche bleiben getrennt: eigene Listen, eigene Suche und eigene SABnzbd-Kategorien.
+
+Bücher lassen sich nach Autor, Titel oder ISBN suchen. Musik suchst du nach Lied, Interpret, Album, Stil, Jahr oder Format. Beide Bereiche haben **Aktuell** für die neuesten Einträge im Indexer. Ein oder mehrere Titel gehen als NZB oder ZIP an SABnzbd.
 
 Treasure Maps ist voreingestellt. Ein anderer Newznab-Indexer geht über eigene URL und API-Key.
 
-Die App merkt sich kompakt, welche Bücher schon an SABnzbd gingen. Gespeichert werden nur Kennung, Titel, Autor, ISBN und Zeitpunkt, keine NZB-Dateien und keine Cover. Beim erneuten Senden erscheint ein Hinweis.
+Die App merkt sich kompakt, welche Titel schon an SABnzbd gingen. Gespeichert werden nur Kennung, Titel, Autor oder Interpret, Album oder ISBN und Zeitpunkt, keine NZB-Dateien und keine Cover. Beim erneuten Senden erscheint ein Hinweis. Bücher und Musik werden dabei nicht vermischt.
 
 ## Unraid
 
@@ -73,9 +75,12 @@ In der Web-UI unter **Einstellungen**:
 - Indexer wählen: Treasure Maps oder eigener Newznab-Indexer
 - API-Key des Indexers
 - SABnzbd-URL und API-Key
+- Kategorie für Bücher und Kategorie für Musik
 - Standardsprache, zum Beispiel Deutsch
 
-Danach unter **Aktuell**:
+Oben **Bücher** oder **Musik** wählen.
+
+Unter **Aktuell** bei Büchern:
 
 - die neuesten Bücher vom Indexer
 - Sprache wählen, damit zum Beispiel nur deutsche Bücher erscheinen
@@ -90,9 +95,22 @@ Unter **Bücher**:
 - SABnzbd-Kategorie wählen
 - **Auswahl an SABnzbd** übergibt eine NZB oder bei mehreren Büchern ein ZIP
 
-Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN oder bei Magazinen, Zeitungen und Comics über den Titel im Internet sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift oder zum Comic.
+Unter **Aktuell** bei Musik:
 
-Schon übergebene Titel lassen sich ausblenden. Erkennt die App dasselbe Buch erneut, etwa über ISBN oder Autor und Titel, markiert sie es und fragt vor dem erneuten Senden nach. Der Verlauf zeigt, was an SABnzbd ging.
+- die neuesten Musik-Veröffentlichungen vom Indexer
+- Format wählen, zum Beispiel MP3 oder Lossless
+- Hörbücher erscheinen in diesem Bereich nicht
+
+Unter **Musik**:
+
+- nach Lied, Interpret, Album, Stil oder Jahr suchen
+- freie Suche, falls du nur einen Teil des Namens kennst
+- Format und SABnzbd-Kategorie wählen
+- Ein oder mehrere Titel markieren und an SABnzbd übergeben
+
+Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN, bei Magazinen, Zeitungen und Comics über den Titel oder bei Musik über MusicBrainz sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift, zum Comic oder zur Musik.
+
+Schon übergebene Titel lassen sich ausblenden. Erkennt die App denselben Titel erneut, etwa über ISBN oder Autor und Titel beziehungsweise Interpret und Album, markiert sie ihn und fragt vor dem erneuten Senden nach. Der Verlauf zeigt Bücher und Musik getrennt.
 
 Die App lädt nur NZB-Dateien und übergibt sie an SABnzbd. Den eigentlichen Download macht SABnzbd.
 

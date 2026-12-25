@@ -1,4 +1,4 @@
-"""Kompakter Verlauf bereits an SABnzbd übergebener Bücher."""
+"""Kompakter Verlauf bereits an SABnzbd übergebener Bücher und Musik."""
 
 from __future__ import annotations
 
@@ -32,14 +32,19 @@ def add_history(entries: list[dict[str, Any]]) -> None:
 def known_match(item: dict[str, Any], history: list[dict[str, Any]] | None = None) -> dict[str, Any] | None:
     rows = history if history is not None else load_history()
     guid = str(item.get("guid") or "").strip()
+    media = "music" if str(item.get("media") or "") == "music" else "book"
     isbn = isbn_key(item.get("isbn") or "")
-    title_key = book_key(item)
+    title_key = music_key(item) if media == "music" else book_key(item)
     for row in rows:
+        row_media = "music" if str(row.get("media") or "") == "music" else "book"
+        if row_media != media:
+            continue
         if guid and guid == str(row.get("guid") or "").strip():
             return row
-        if isbn and isbn == isbn_key(row.get("isbn") or ""):
+        if media == "book" and isbn and isbn == isbn_key(row.get("isbn") or ""):
             return row
-        if title_key and title_key == book_key(row):
+        row_key = music_key(row) if media == "music" else book_key(row)
+        if title_key and title_key == row_key:
             return row
     return None
 
@@ -78,6 +83,17 @@ def isbn_key(value: str) -> str:
     return ""
 
 
+def music_key(item: dict[str, Any]) -> str:
+    title = _norm(item.get("title") or "")
+    artist = _norm(item.get("artist") or item.get("author") or "")
+    album = _norm(item.get("album") or item.get("booktitle") or "")
+    if artist and album:
+        return f"{artist}|{album}"
+    if title:
+        return f"|{title}"
+    return ""
+
+
 def book_key(item: dict[str, Any]) -> str:
     title = _norm(item.get("booktitle") or item.get("title") or "")
     author = _norm(item.get("author") or "")
@@ -97,6 +113,9 @@ def _compact(entry: dict[str, Any]) -> dict[str, Any]:
         "isbn": isbn_key(str(entry.get("isbn") or "")) or str(entry.get("isbn") or ""),
         "category": str(entry.get("category") or ""),
         "when": str(entry.get("when") or ""),
+        "media": "music" if str(entry.get("media") or "") == "music" else "book",
+        "artist": str(entry.get("artist") or ""),
+        "album": str(entry.get("album") or ""),
     }
 
 

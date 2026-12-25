@@ -15,7 +15,7 @@ from urllib.request import Request, urlopen
 
 from app.config import config_dir
 
-USER_AGENT = "buch-import/1.3"
+USER_AGENT = "buch-import/1.4 (https://github.com/PaulG67/buch-import)"
 LOOKUP_TIMEOUT = 6
 CACHE_TTL_HIT = timedelta(hours=12)
 CACHE_TTL_MISS = timedelta(hours=2)
@@ -164,6 +164,140 @@ def forget_publication_cover(title: str) -> None:
         if key in data:
             data.pop(key, None)
             _write_cache(data)
+
+
+def parse_music_release(title: str) -> dict[str, str]:
+    from app.newznab import parse_music_release as parse_title
+
+    return parse_title(title)
+
+
+def lookup_music_cover(title: str, artist: str = "", album: str = "", skip_urls: set[str] | None = None) -> str:
+    parsed = parse_music_release(title)
+    artist = (artist or parsed.get("artist") or "").strip()
+    album = (album or parsed.get("album") or parsed.get("track") or "").strip()
+    if len(artist) < 1 and len(album) < 2 and len(title or "") < 2:
+        return ""
+    skip = {item for item in (skip_urls or set()) if item}
+    key = _music_cache_key(artist, album, title)
+    cached = _cache_get(key)
+    if cached is not None and cached not in skip:
+        return cached
+    cover = _musicbrainz_cover(artist, album, title)
+    if cover in skip:
+        cover = ""
+    _cache_set(key, cover)
+    return cover
+
+
+def forget_music_cover(title: str, artist: str = "", album: str = "") -> None:
+    parsed = parse_music_release(title)
+    key = _music_cache_key(artist or parsed.get("artist") or "", album or parsed.get("album") or "", title)
+    with _LOCK:
+        _MEMORY.pop(key, None)
+        data = _read_cache()
+        if key in data:
+            data.pop(key, None)
+            _write_cache(data)
+
+
+def lookup_music_info(title: str, artist: str = "", album: str = "") -> dict[str, Any]:
+    parsed = parse_music_release(title)
+    info = {
+        "artist": artist or parsed.get("artist") or "",
+        "album": album or parsed.get("album") or "",
+        "track": parsed.get("track") or "",
+        "year": parsed.get("year") or "",
+        "genre": "",
+        "label": "",
+        "description": "",
+        "source": "",
+    }
+    release = _musicbrainz_release(info["artist"], info["album"], title)
+    if not release:
+        return info
+    info["artist"] = info["artist"] or _musicbrainz_artist(release)
+    info["album"] = info["album"] or str(release.get("title") or "")
+    date = str(release.get("date") or "")
+    if date:
+        info["year"] = date[:4]
+    labels = []
+    for item in release.get("label-info") or []:
+        name = str(((item or {}).get("label") or {}).get("name") or "")
+        if name:
+            labels.append(name)
+    info["label"] = ", ".join(labels[:3])
+    tags = [str(tag.get("name") or "") for tag in (release.get("tags") or []) if tag.get("name")]
+    info["genre"] = ", ".join(tags[:4])
+    info["source"] = "MusicBrainz"
+    return info
+
+
+def _music_cache_key(artist: str, album: str, title: str) -> str:
+    return "v2|music|" + _normalize(artist) + "|" + _normalize(album or title)
+
+
+def _musicbrainz_cover(artist: str, album: str, title: str) -> str:
+    release = _musicbrainz_release(artist, album, title)
+    if not release:
+        return ""
+    release_id = str(release.get("id") or "")
+    if release_id:
+        cover = f"https://coverartarchive.org/release/{release_id}/front-500"
+        if _url_is_image(cover):
+            return cover
+    group = release.get("release-group") or {}
+    group_id = str(group.get("id") or "")
+    if group_id:
+        cover = f"https://coverartarchive.org/release-group/{group_id}/front-500"
+        if _url_is_image(cover):
+            return cover
+    return ""
+
+
+_MB_LOCK = threading.Lock()
+_MB_LAST = 0.0
+
+
+def _musicbrainz_release(artist: str, album: str, title: str) -> dict[str, Any]:
+    global _MB_LAST
+    query_parts = []
+    if artist:
+        query_parts.append(f'artist:"{artist}"')
+    if album:
+        query_parts.append(f'release:"{album}"')
+    elif title:
+        query_parts.append(f'release:"{parse_music_release(title).get("album") or title}"')
+    if not query_parts:
+        return {}
+    params = urlencode({"query": " AND ".join(query_parts), "fmt": "json", "limit": "5"})
+    with _MB_LOCK:
+        wait = 1.05 - (datetime.now(timezone.utc).timestamp() - _MB_LAST)
+        if wait > 0:
+            threading.Event().wait(wait)
+        data = _get_json("https://musicbrainz.org/ws/2/release/?" + params)
+        _MB_LAST = datetime.now(timezone.utc).timestamp()
+    releases = data.get("releases") or []
+    wanted_artist = _normalize(artist)
+    wanted_album = _normalize(album)
+    for release in releases:
+        found_album = _normalize(str(release.get("title") or ""))
+        found_artist = _normalize(_musicbrainz_artist(release))
+        if wanted_album and found_album and wanted_album not in found_album and found_album not in wanted_album:
+            continue
+        if wanted_artist and found_artist and wanted_artist not in found_artist and found_artist not in wanted_artist:
+            continue
+        return release if isinstance(release, dict) else {}
+    return releases[0] if releases and isinstance(releases[0], dict) else {}
+
+
+def _musicbrainz_artist(release: dict[str, Any]) -> str:
+    names = []
+    for item in release.get("artist-credit") or []:
+        name = str((item or {}).get("name") or ((item or {}).get("artist") or {}).get("name") or "")
+        if name:
+            names.append(name)
+    return ", ".join(names)
 
 
 def lookup_publication_info(title: str, isbn: str = "", author: str = "", booktitle: str = "") -> dict[str, Any]:

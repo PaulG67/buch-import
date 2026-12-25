@@ -44,7 +44,14 @@ from app.users import (
     update_user,
     users_exist,
 )
-from app.covers import forget_publication_cover, lookup_publication_cover, lookup_publication_info
+from app.covers import (
+    forget_music_cover,
+    forget_publication_cover,
+    lookup_music_cover,
+    lookup_music_info,
+    lookup_publication_cover,
+    lookup_publication_info,
+)
 from app.newznab import (
     IndexerError,
     allowed_cover_url,
@@ -56,6 +63,7 @@ from app.newznab import (
     nzb_filename,
     resolve_cover_url,
     search_books,
+    search_music,
 )
 from app.sabnzbd import SabnzbdError, add_nzbs, categories as sab_categories, ping as sab_ping, zip_nzbs
 from app.version import APP_VERSION
@@ -377,6 +385,12 @@ def create_app() -> Flask:
             "categories": [],
             "indexer_ok": False,
             "sabnzbd_ok": False,
+            "music_ok": False,
+            "genres": [
+                "Rock", "Pop", "Hip-Hop", "Electronic", "Dance", "Jazz", "Klassik",
+                "Metal", "Folk", "Blues", "Soul", "Reggae", "Country", "Soundtrack",
+                "Schlager", "Indie", "RnB",
+            ],
             "error": "",
         }
         if settings.get("indexer_url"):
@@ -385,6 +399,7 @@ def create_app() -> Flask:
                 payload["languages"] = caps.get("languages") or payload["languages"]
                 payload["indexer_ok"] = True
                 payload["indexer_title"] = caps.get("title") or ""
+                payload["music_ok"] = bool(caps.get("music_categories") or caps.get("music_search"))
             except IndexerError as exc:
                 payload["error"] = str(exc)
         if settings.get("sabnzbd_url") and settings.get("sabnzbd_api_key"):
@@ -446,6 +461,66 @@ def create_app() -> Flask:
             else:
                 row["cover_proxy"] = ""
             row["cover_fallback"] = ("/api/cover?t=" + _quote(title)) if title else ""
+            row["media"] = "book"
+            items.append(row)
+        result["items"] = items
+        result["hide_grabbed"] = hide
+        return jsonify(result)
+
+    @app.get("/api/music")
+    def music():
+        settings = load_settings()
+        hide_grabbed = request.args.get("hide_grabbed")
+        hide = bool(settings.get("hide_grabbed")) if hide_grabbed is None else hide_grabbed in {"1", "true", "yes", "on"}
+        try:
+            offset = int(request.args.get("offset") or 0)
+        except ValueError:
+            offset = 0
+        try:
+            limit = int(request.args.get("limit") or settings.get("page_size") or 50)
+        except ValueError:
+            limit = 50
+        try:
+            caps = _caps(settings)
+            result = search_music(
+                settings["indexer_url"],
+                settings.get("indexer_api_key") or "",
+                caps,
+                query=(request.args.get("q") or "").strip(),
+                artist=(request.args.get("artist") or "").strip(),
+                album=(request.args.get("album") or "").strip(),
+                track=(request.args.get("track") or "").strip(),
+                genre=(request.args.get("genre") or "").strip(),
+                year=(request.args.get("year") or "").strip(),
+                audio_format=request.args.get("format") or "all",
+                offset=offset,
+                limit=limit,
+                sort=request.args.get("sort") or "listed",
+            )
+        except IndexerError as exc:
+            return jsonify({"error": str(exc)}), 400
+        history = load_history()
+        items = []
+        for item in result["items"]:
+            row = mark_known(item, history)
+            if hide and row["grabbed"]:
+                continue
+            cover = resolve_cover_url(row.get("cover") or "", settings["indexer_url"])
+            row["cover"] = cover
+            title = row.get("title") or ""
+            if cover and allowed_cover_url(cover, settings["indexer_url"]):
+                row["cover_proxy"] = "/api/cover?u=" + _quote(cover)
+            else:
+                row["cover_proxy"] = ""
+            fallback = "/api/cover?media=music&t=" + _quote(title)
+            if row.get("guid"):
+                fallback += "&guid=" + _quote(str(row.get("guid") or ""))
+            if row.get("artist"):
+                fallback += "&artist=" + _quote(str(row.get("artist") or ""))
+            if row.get("album"):
+                fallback += "&album=" + _quote(str(row.get("album") or ""))
+            row["cover_fallback"] = fallback if title else ""
+            row["media"] = "music"
             items.append(row)
         result["items"] = items
         result["hide_grabbed"] = hide
@@ -457,6 +532,7 @@ def create_app() -> Flask:
         guid = (request.args.get("guid") or "").strip()
         title = (request.args.get("title") or "").strip()
         isbn = (request.args.get("isbn") or "").strip()
+        media = "music" if (request.args.get("media") or "") == "music" else "book"
         item: dict = {}
         indexer_error = ""
         if guid and settings.get("indexer_url"):
@@ -470,19 +546,34 @@ def create_app() -> Flask:
                 indexer_error = str(exc)
         title = title or str(item.get("title") or "")
         isbn = isbn or str(item.get("isbn") or "")
-        booktitle = str(item.get("booktitle") or "")
-        author = str(item.get("author") or "")
-        extra = lookup_publication_info(title, isbn, author, booktitle) if title or isbn or booktitle else {}
+        booktitle = str(item.get("booktitle") or item.get("album") or "")
+        author = str(item.get("author") or item.get("artist") or "")
+        artist = str(item.get("artist") or request.args.get("artist") or "")
+        album = str(item.get("album") or request.args.get("album") or "")
+        if media == "music":
+            extra = lookup_music_info(title, artist, album)
+            artist = artist or str(extra.get("artist") or "")
+            album = album or str(extra.get("album") or "")
+            booktitle = album or booktitle
+            author = artist or author
+        else:
+            extra = lookup_publication_info(title, isbn, author, booktitle) if title or isbn or booktitle else {}
         cover = resolve_cover_url(str(item.get("cover") or ""), settings.get("indexer_url") or "")
         if not cover:
             cover = isbn_cover_url(isbn)
         payload = {
             "guid": guid or item.get("guid") or "",
             "title": title,
-            "booktitle": item.get("booktitle") or extra.get("name") or "",
-            "author": item.get("author") or ", ".join(extra.get("authors") or []),
+            "booktitle": (album or item.get("booktitle") or extra.get("album") or "") if media == "music" else (item.get("booktitle") or extra.get("name") or ""),
+            "author": author or extra.get("artist") or ", ".join(extra.get("authors") or []),
+            "artist": artist or extra.get("artist") or "",
+            "album": album or extra.get("album") or "",
+            "genre": item.get("genre") or extra.get("genre") or "",
+            "label": item.get("label") or extra.get("label") or "",
+            "track": item.get("track") or extra.get("track") or "",
+            "media": media,
             "isbn": isbn,
-            "publisher": item.get("publisher") or extra.get("publisher") or "",
+            "publisher": item.get("publisher") or extra.get("publisher") or extra.get("label") or "",
             "language": item.get("language") or "",
             "year": item.get("year") or extra.get("year") or "",
             "pages": item.get("pages") or extra.get("pages") or "",
@@ -502,6 +593,15 @@ def create_app() -> Flask:
             "cover_proxy": ("/api/cover?u=" + _quote(cover)) if cover and allowed_cover_url(cover, settings.get("indexer_url") or "") else "",
             "indexer_error": indexer_error,
         }
+        if not payload["cover_proxy"] and media == "music" and title:
+            fallback = "/api/cover?media=music&t=" + _quote(title)
+            if guid:
+                fallback += "&guid=" + _quote(guid)
+            if artist:
+                fallback += "&artist=" + _quote(artist)
+            if album:
+                fallback += "&album=" + _quote(album)
+            payload["cover_proxy"] = fallback
         if not payload["description"] and extra.get("description"):
             payload["description"] = extra.get("description")
         return jsonify(payload)
@@ -513,11 +613,17 @@ def create_app() -> Flask:
         title = request.args.get("t") or ""
         guid = (request.args.get("guid") or "").strip()
         isbn = (request.args.get("isbn") or "").strip()
+        media = "music" if (request.args.get("media") or "") == "music" else "book"
+        artist = (request.args.get("artist") or "").strip()
+        album = (request.args.get("album") or "").strip()
         refresh = (request.args.get("refresh") or "") in {"1", "true", "yes", "on"}
         skip = resolve_cover_url(request.args.get("skip") or "", indexer_url)
         url = resolve_cover_url(request.args.get("u") or "", indexer_url)
         if refresh and title:
-            forget_publication_cover(title)
+            if media == "music":
+                forget_music_cover(title, artist, album)
+            else:
+                forget_publication_cover(title)
         if refresh and skip and url == skip:
             url = ""
         lookup_slot = False
@@ -530,7 +636,7 @@ def create_app() -> Flask:
             last_error = False
             for _attempt in range(3):
                 if not url:
-                    url = _next_cover_url(settings, title, guid, isbn, tried)
+                    url = _next_cover_url(settings, title, guid, isbn, tried, media, artist, album)
                 if (not url or not allowed_cover_url(url, indexer_url)) and refresh and skip and skip not in tried:
                     url = skip
                 if not url or not allowed_cover_url(url, indexer_url):
@@ -549,7 +655,10 @@ def create_app() -> Flask:
                     last_error = True
                     tried.add(url)
                     if title:
-                        forget_publication_cover(title)
+                        if media == "music":
+                            forget_music_cover(title, artist, album)
+                        else:
+                            forget_publication_cover(title)
                     url = ""
             return Response(status=404 if last_error or title or guid or isbn else 400)
         finally:
@@ -564,9 +673,16 @@ def create_app() -> Flask:
     def grab():
         payload = request.get_json(silent=True) or {}
         items = payload.get("items") or []
-        category = str(payload.get("category") or load_settings().get("sabnzbd_category") or "")
+        settings = load_settings()
+        music_only = bool(items) and all(item.get("media") == "music" for item in items)
+        category = str(payload.get("category") or "")
+        if not category:
+            if music_only:
+                category = str(settings.get("sabnzbd_music_category") or settings.get("sabnzbd_category") or "")
+            else:
+                category = str(settings.get("sabnzbd_category") or "")
         if not items:
-            return jsonify({"error": "Keine Bücher ausgewählt"}), 400
+            return jsonify({"error": "Keine Titel ausgewählt"}), 400
         known = already_known(items)
         if known and not payload.get("force"):
             titles = ", ".join(item.get("title") or "Buch" for item in known[:8])
@@ -578,7 +694,6 @@ def create_app() -> Flask:
                     "confirm": True,
                 }
             ), 409
-        settings = load_settings()
         try:
             files = _download_selected(settings, items)
             result = add_nzbs(
@@ -600,12 +715,18 @@ def create_app() -> Flask:
                     "isbn": item.get("isbn") or "",
                     "category": category,
                     "when": now,
+                    "media": "music" if item.get("media") == "music" else "book",
+                    "artist": item.get("artist") or item.get("author") or "",
+                    "album": item.get("album") or item.get("booktitle") or "",
                 }
                 for item in items
             ]
         )
         if category:
-            settings["sabnzbd_category"] = category
+            if music_only:
+                settings["sabnzbd_music_category"] = category
+            else:
+                settings["sabnzbd_category"] = category
             save_settings(settings)
         return jsonify(
             {
@@ -621,7 +742,7 @@ def create_app() -> Flask:
         payload = request.get_json(silent=True) or {}
         items = payload.get("items") or []
         if not items:
-            return jsonify({"error": "Keine Bücher ausgewählt"}), 400
+            return jsonify({"error": "Keine Titel ausgewählt"}), 400
         settings = load_settings()
         try:
             files = _download_selected(settings, items)
@@ -640,13 +761,22 @@ def create_app() -> Flask:
             io.BytesIO(archive),
             mimetype="application/zip",
             as_attachment=True,
-            download_name="buecher-nzb.zip",
+            download_name="nzb-auswahl.zip",
         )
 
     return app
 
 
-def _next_cover_url(settings: dict, title: str, guid: str, isbn: str, tried: set[str]) -> str:
+def _next_cover_url(
+    settings: dict,
+    title: str,
+    guid: str,
+    isbn: str,
+    tried: set[str],
+    media: str = "book",
+    artist: str = "",
+    album: str = "",
+) -> str:
     indexer_url = settings.get("indexer_url") or ""
     if guid and indexer_url:
         try:
@@ -656,6 +786,11 @@ def _next_cover_url(settings: dict, title: str, guid: str, isbn: str, tried: set
                 return cover
         except IndexerError:
             pass
+    if media == "music":
+        found = lookup_music_cover(title, artist, album, skip_urls=tried)
+        if found and found not in tried:
+            return found
+        return ""
     isbn_url = isbn_cover_url(isbn)
     if isbn_url and isbn_url not in tried:
         return isbn_url
@@ -696,8 +831,8 @@ def _download_selected(settings: dict, items: list[dict]) -> list[tuple[str, byt
     for index, item in enumerate(items, start=1):
         url = item.get("nzb_url") or ""
         data, _filename = download_nzb(url, api_key)
-        title = item.get("title") or f"buch-{index}"
-        files.append((nzb_filename(title, f"buch-{index}"), data))
+        title = item.get("title") or f"titel-{index}"
+        files.append((nzb_filename(title, f"titel-{index}"), data))
     return files
 
 
