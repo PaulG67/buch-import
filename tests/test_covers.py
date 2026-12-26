@@ -1,5 +1,6 @@
 from app.covers import (
     _slug_variants,
+    _song_matches_query,
     lookup_music_album_for_track,
     lookup_music_cover,
     lookup_publication_cover,
@@ -279,3 +280,51 @@ def test_lookup_music_album_for_track_ignores_other_patient_zero_artists(monkeyp
     found = lookup_music_album_for_track(artist="Taylor", track="Patient Zero")
     assert found["artist"] == "Taylor Swift"
     assert found["album"] == "The Life of a Showgirl: The Encore"
+
+
+def test_song_matches_query_allows_von_and_near_title_typo():
+    artist = "Betty Booom & J Fitz"
+    track = "Puttin' On the Ritz (Electro Swing Mix)"
+    assert _song_matches_query("Puttin' On The Ritz (Electro Swing Mix)", artist, track)
+    assert _song_matches_query(
+        "puttin' on the ritz (electro swing mix) von betty booom & j fitz",
+        artist,
+        track,
+    )
+    assert _song_matches_query(
+        "puttin' on the riz (electro swing mix) von betty booom & j fitz",
+        artist,
+        track,
+    )
+    assert not _song_matches_query("puttin' on the riz", artist, track)
+    assert not _song_matches_query("patient zero taylor", "Still Silent", "Patient Zero")
+
+
+def test_lookup_music_album_for_track_accepts_user_query_with_von_and_riz(monkeypatch):
+    def fake_json(url):
+        if "musicbrainz.org" in url:
+            return {}
+        if "itunes.apple.com" in url:
+            return {
+                "results": [
+                    {
+                        "artistName": "Betty Booom & J Fitz",
+                        "trackName": "Puttin' On the Ritz (Electro Swing Mix)",
+                        "collectionName": "Booombastic",
+                    },
+                    {
+                        "artistName": "Postmodern Jukebox",
+                        "trackName": "Puttin' On The Rizz",
+                        "collectionName": "Puttin' On The Rizz",
+                    },
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr("app.covers._get_json", fake_json)
+    found = lookup_music_album_for_track(
+        query="puttin' on the riz (electro swing mix) von betty booom & j fitz"
+    )
+    assert found["artist"] == "Betty Booom & J Fitz"
+    assert found["track"] == "Puttin' On the Ritz (Electro Swing Mix)"
+    assert found["album"] == "Booombastic"

@@ -3,6 +3,7 @@ import xml.etree.ElementTree as ET
 
 from app.newznab import (
     allowed_cover_url,
+    artist_search_names,
     categories_for,
     detect_isbn,
     fetch_caps,
@@ -11,6 +12,7 @@ from app.newznab import (
     parse_feed,
     parse_item,
     parse_music_release,
+    primary_music_artist,
     resolve_cover_url,
     search_books,
     music_results_match,
@@ -339,6 +341,50 @@ def test_music_results_match_requires_artist_and_track():
     assert not music_results_match([], query="Taylor Swift Patient Zero")
     album = [{"title": "Taylor Swift-The Life of a Showgirl The Encore", "artist": "Taylor Swift", "album": "The Life of a Showgirl The Encore"}]
     assert music_results_match(album, artist="Taylor Swift", album="The Life of a Showgirl: The Encore")
+    assert music_results_match(
+        [{"title": "Betty Booom-Booombastic", "artist": "Betty Booom", "album": "Booombastic"}],
+        artist="Betty Booom & J Fitz",
+        album="Booombastic",
+    )
+    assert music_results_match(
+        [{"title": "Taco-Puttin On The Ritz", "artist": "Taco", "album": "Puttin On The Ritz"}],
+        query="puttin on the ritz von taco",
+    )
+
+
+def test_artist_search_names_keeps_main_artist():
+    assert artist_search_names("Betty Booom & J Fitz") == ["Betty Booom & J Fitz", "Betty Booom"]
+    assert artist_search_names("Betty Booom, J Fitz") == ["Betty Booom, J Fitz", "Betty Booom"]
+    assert primary_music_artist("Betty Booom & J Fitz") == "Betty Booom"
+    assert primary_music_artist("Earth, Wind & Fire") == "Earth, Wind"
+
+
+def test_music_search_retries_main_artist(monkeypatch):
+    caps_xml = ET.fromstring((FIXTURES / "caps.xml").read_bytes())
+    music_xml = ET.fromstring((FIXTURES / "music.xml").read_bytes())
+    seen = []
+
+    def fake_xml(url, params):
+        seen.append(params)
+        if params.get("t") == "caps":
+            return caps_xml
+        if params.get("artist") == "Betty Booom & J Fitz" or "J Fitz" in (params.get("q") or ""):
+            return ET.fromstring("<rss><channel></channel></rss>")
+        return music_xml
+
+    monkeypatch.setattr("app.newznab._get_xml", fake_xml)
+    caps = fetch_caps("https://treasure-maps.com", "key")
+    result = search_music(
+        "https://treasure-maps.com",
+        "key",
+        caps,
+        artist="Betty Booom & J Fitz",
+        album="Booombastic",
+    )
+    artists = [params.get("artist") for params in seen if params.get("t") == "music"]
+    assert "Betty Booom & J Fitz" in artists
+    assert "Betty Booom" in artists
+    assert result["items"]
 
 
 def test_language_list_from_unlabeled_books():

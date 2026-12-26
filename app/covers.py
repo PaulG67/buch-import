@@ -204,10 +204,11 @@ def forget_music_cover(title: str, artist: str = "", album: str = "") -> None:
 
 
 _SKIP_ALT_MUSIC_RE = re.compile(r"\b(?:cover|tribute|karaoke|mashup|made famous by)\b", re.I)
+_MUSIC_QUERY_STOPWORDS = {"von", "by", "vom", "from"}
 
 
 def lookup_music_album_for_track(query: str = "", artist: str = "", track: str = "") -> dict[str, Any]:
-    query = (query or "").strip()
+    query = _clean_music_lookup_query(query)
     artist = (artist or "").strip()
     track = (track or "").strip()
     if not track and not query:
@@ -216,6 +217,12 @@ def lookup_music_album_for_track(query: str = "", artist: str = "", track: str =
     if not found:
         found = _itunes_song(artist, track, query)
     return found
+
+
+def _clean_music_lookup_query(query: str) -> str:
+    tokens = re.findall(r"[A-Za-z0-9äöüÄÖÜß']+", query or "")
+    kept = [token for token in tokens if token.lower() not in _MUSIC_QUERY_STOPWORDS]
+    return " ".join(kept).strip() or (query or "").strip()
 
 
 def lookup_music_info(title: str, artist: str = "", album: str = "") -> dict[str, Any]:
@@ -454,7 +461,11 @@ def _prefer_album_titles(albums: list[str], track: str) -> list[str]:
 
 
 def _music_tokens(value: str) -> list[str]:
-    return [token for token in re.findall(r"[a-z0-9]+", _normalize(value)) if len(token) > 2]
+    return [
+        token
+        for token in re.findall(r"[a-z0-9]+", _normalize(value))
+        if len(token) > 2 and token not in _MUSIC_QUERY_STOPWORDS
+    ]
 
 
 def _song_matches_query(
@@ -471,23 +482,58 @@ def _song_matches_query(
     if wanted_track and wanted_track not in found_track:
         return False
     if wanted_artist and wanted_artist not in found_artist and found_artist not in wanted_artist:
-        return False
+        primary = _normalize(found_artist.split(",")[0].split("&")[0])
+        if wanted_artist not in primary and primary not in wanted_artist:
+            return False
     tokens = _music_tokens(" ".join(part for part in [query, wanted_artist, wanted_track] if part))
     if not tokens:
         return True
     blob = f"{found_artist} {found_track}"
-    if not all(token in blob for token in tokens):
-        return False
     query_tokens = _music_tokens(query)
-    unexplained = [token for token in query_tokens if token not in found_track]
-    if unexplained and not all(token in found_artist for token in unexplained):
+    artist_tokens = _music_tokens(artist)
+    allow_fuzzy = bool(artist_tokens) and any(token in query_tokens for token in artist_tokens)
+    if not all(_music_token_matches(token, blob, allow_fuzzy) for token in tokens):
+        return False
+    unexplained = [token for token in query_tokens if not _music_token_matches(token, found_track, allow_fuzzy)]
+    if unexplained and not all(_music_token_matches(token, found_artist, False) for token in unexplained):
         return False
     track_tokens = set(_music_tokens(track))
     query_is_track_only = bool(query_tokens) and set(query_tokens) <= track_tokens and track_tokens <= set(query_tokens)
-    artist_tokens = _music_tokens(artist)
     if query_tokens and not query_is_track_only and artist_tokens:
         if not any(token in query_tokens for token in artist_tokens):
             return False
+    return True
+
+
+def _music_token_matches(token: str, blob: str, allow_fuzzy: bool) -> bool:
+    if token in blob:
+        return True
+    if not allow_fuzzy or len(token) < 3:
+        return False
+    return any(_edit_distance_at_most_one(token, other) for other in _music_tokens(blob) if len(other) >= 3)
+
+
+def _edit_distance_at_most_one(left: str, right: str) -> bool:
+    if left == right:
+        return True
+    if abs(len(left) - len(right)) > 1:
+        return False
+    if len(left) == len(right):
+        return sum(a != b for a, b in zip(left, right)) == 1
+    if len(left) > len(right):
+        left, right = right, left
+    index_left = 0
+    index_right = 0
+    skipped = False
+    while index_left < len(left) and index_right < len(right):
+        if left[index_left] == right[index_right]:
+            index_left += 1
+            index_right += 1
+            continue
+        if skipped:
+            return False
+        skipped = True
+        index_right += 1
     return True
 
 

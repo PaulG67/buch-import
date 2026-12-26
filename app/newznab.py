@@ -47,6 +47,10 @@ MUSIC_FORMATS = {
 }
 AUDIOBOOK_MARKERS = ("audiobook", "hörbuch", "hoerbuch")
 MUSIC_YEAR_RE = re.compile(r"(?:^|[^\d])((?:19|20)\d{2})(?:[^\d]|$)")
+MUSIC_QUERY_STOPWORDS = {"von", "by", "vom", "from"}
+ARTIST_FEAT_RE = re.compile(r"\s+(?:feat\.?|ft\.?|featuring)\s+", re.I)
+ARTIST_AMP_RE = re.compile(r"\s+&\s+")
+ARTIST_COMMA_RE = re.compile(r"\s*,\s*")
 
 
 class IndexerError(Exception):
@@ -399,36 +403,54 @@ def search_music(
         "year": (year or "").strip(),
     }
     query = (query or "").strip()
-    attempts: list[dict[str, str]] = []
-    specific = {key: value for key, value in fields.items() if value and (not params_supported or key in params_supported or key == "genre")}
-    if specific and use_music:
-        attempt = {"t": search_type, **specific}
-        if query:
-            attempt["q"] = query
-        attempts.append(attempt)
-    combined = " ".join(part for part in [query, fields["artist"], fields["album"], fields["track"], fields["genre"], fields["year"]] if part)
-    if combined:
-        if use_music:
-            attempts.append({"t": search_type, "q": combined})
-        attempts.append({"t": "search", "q": combined})
-    else:
-        attempts.append({"t": search_type})
-        if use_music:
-            attempts.append({"t": "search"})
-
+    artist_names = artist_search_names(fields["artist"]) or [fields["artist"]]
     last_error = None
     parsed = {"items": [], "total": 0, "offset": offset}
-    used = attempts[0]
-    for attempt in attempts:
-        used = attempt
-        try:
-            parsed = _run_search(base_url, api_key, attempt, cats, offset, limit)
-        except IndexerError as exc:
-            last_error = exc
-            continue
-        if parsed["items"] or not combined:
+    used: dict[str, str] = {}
+    combined = ""
+    got_response = False
+    for artist_name in artist_names:
+        attempts: list[dict[str, str]] = []
+        specific_fields = dict(fields)
+        specific_fields["artist"] = artist_name
+        specific = {
+            key: value
+            for key, value in specific_fields.items()
+            if value and (not params_supported or key in params_supported or key == "genre")
+        }
+        if specific and use_music:
+            attempt = {"t": search_type, **specific}
+            if query:
+                attempt["q"] = query
+            attempts.append(attempt)
+        combined = " ".join(
+            part
+            for part in [query, artist_name, fields["album"], fields["track"], fields["genre"], fields["year"]]
+            if part
+        )
+        if combined:
+            if use_music:
+                attempts.append({"t": search_type, "q": combined})
+            attempts.append({"t": "search", "q": combined})
+        elif not attempts:
+            attempts.append({"t": search_type})
+            if use_music:
+                attempts.append({"t": "search"})
+
+        used = attempts[0]
+        for attempt in attempts:
+            used = attempt
+            try:
+                parsed = _run_search(base_url, api_key, attempt, cats, offset, limit)
+                got_response = True
+            except IndexerError as exc:
+                last_error = exc
+                continue
+            if parsed["items"] or not combined:
+                break
+        if parsed["items"] or not fields["artist"]:
             break
-    if last_error and not parsed["items"] and combined and used is attempts[-1]:
+    if last_error and not got_response and not parsed.get("items") and combined:
         raise last_error
 
     items = [_enrich_music_item(item) for item in parsed["items"]]
@@ -458,7 +480,11 @@ def music_results_match(
         return False
     wanted_artist = _fold_music(artist)
     wanted_track = _fold_music(track)
-    tokens = [token for token in re.findall(r"[a-z0-9äöüß]+", (query or "").lower()) if len(token) > 2]
+    tokens = [
+        token
+        for token in re.findall(r"[a-z0-9äöüß]+", (query or "").lower())
+        if len(token) > 2 and token not in MUSIC_QUERY_STOPWORDS
+    ]
     if not wanted_artist and not wanted_track and not tokens:
         return True
     for item in items:
@@ -469,7 +495,9 @@ def music_results_match(
             )
         )
         if wanted_artist and wanted_artist not in blob:
-            continue
+            primary = _fold_music(primary_music_artist(artist))
+            if not primary or primary not in blob:
+                continue
         if wanted_track and wanted_track not in blob:
             continue
         if tokens and not all(_fold_music(token) in blob for token in tokens):
@@ -480,6 +508,39 @@ def music_results_match(
 
 def _fold_music(value: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", "", (value or "").lower())
+
+
+def primary_music_artist(artist: str) -> str:
+    names = artist_search_names(artist)
+    if len(names) > 1:
+        return names[1]
+    return names[0] if names else (artist or "").strip()
+
+
+def artist_search_names(artist: str) -> list[str]:
+    text = re.sub(r"\s+", " ", (artist or "").strip())
+    if not text:
+        return []
+    names = [text]
+    no_feat = ARTIST_FEAT_RE.split(text, maxsplit=1)[0].strip(" -,&")
+    if no_feat and no_feat not in names:
+        names.append(no_feat)
+    for pattern in (ARTIST_AMP_RE, ARTIST_COMMA_RE):
+        head = pattern.split(no_feat, maxsplit=1)[0].strip(" -,&")
+        if head and head not in names and len(head) >= 2:
+            names.append(head)
+    return names
+
+
+def music_item_matches_artist(item: dict[str, Any], artist: str) -> bool:
+    wanted = _fold_music(artist)
+    primary = _fold_music(primary_music_artist(artist))
+    if not wanted and not primary:
+        return True
+    blob = _fold_music(
+        " ".join(str(item.get(key) or "") for key in ("title", "artist", "album", "author", "booktitle"))
+    )
+    return bool((wanted and wanted in blob) or (primary and primary in blob))
 
 
 def _enrich_music_item(item: dict[str, Any]) -> dict[str, Any]:

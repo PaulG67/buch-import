@@ -62,6 +62,7 @@ from app.newznab import (
     fetch_cover,
     fetch_item_details,
     isbn_cover_url,
+    music_item_matches_artist,
     music_results_match,
     nzb_filename,
     resolve_cover_url,
@@ -516,21 +517,38 @@ def create_app() -> Flask:
                 track=track,
             ):
                 resolved = lookup_music_album_for_track(query=query, artist=artist, track=track)
+                fallback_artist = resolved.get("artist") or artist
                 for album_name in resolved.get("albums") or []:
                     fallback = search_music(
                         settings["indexer_url"],
                         settings.get("indexer_api_key") or "",
                         caps,
-                        artist=resolved.get("artist") or artist,
+                        artist=fallback_artist,
                         album=album_name,
                         audio_format=audio_format,
                         offset=offset,
                         limit=limit,
                         sort=sort,
                     )
+                    if not fallback.get("items"):
+                        fallback = search_music(
+                            settings["indexer_url"],
+                            settings.get("indexer_api_key") or "",
+                            caps,
+                            album=album_name,
+                            audio_format=audio_format,
+                            offset=offset,
+                            limit=limit,
+                            sort=sort,
+                        )
+                        fallback["items"] = [
+                            item
+                            for item in (fallback.get("items") or [])
+                            if music_item_matches_artist(item, fallback_artist)
+                        ]
                     if fallback.get("items"):
                         fallback["album_fallback"] = {
-                            "artist": resolved.get("artist") or artist,
+                            "artist": fallback_artist,
                             "track": resolved.get("track") or track or query,
                             "album": album_name,
                             "source": resolved.get("source") or "",

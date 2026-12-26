@@ -364,3 +364,62 @@ def test_music_track_search_falls_back_to_album(tmp_path, monkeypatch):
     data = response.get_json()
     assert data["items"][0]["album"] == "The Life of a Showgirl The Encore"
     assert data["album_fallback"]["album"] == "The Life of a Showgirl: The Encore"
+
+
+def test_music_album_fallback_uses_main_artist(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+
+    def fake_search(*_args, **kwargs):
+        artist = kwargs.get("artist") or ""
+        album = kwargs.get("album") or ""
+        if album == "Booombastic" and artist in {"", "Betty Booom"}:
+            return {
+                "items": [
+                    {
+                        "guid": "booom-1",
+                        "title": "Betty Booom-Booombastic-WEB-FLAC-2024",
+                        "artist": "Betty Booom",
+                        "album": "Booombastic",
+                        "cover": "",
+                        "media": "music",
+                    },
+                    {
+                        "guid": "other-1",
+                        "title": "Shaggy-Boombastic Hits",
+                        "artist": "Shaggy",
+                        "album": "Boombastic Hits",
+                        "cover": "",
+                        "media": "music",
+                    },
+                ],
+                "total": 2,
+                "offset": 0,
+                "limit": 50,
+            }
+        return {"items": [], "total": 0, "offset": 0, "limit": 50}
+
+    monkeypatch.setattr("app.main._caps", lambda _settings: {"max_limit": 100, "music_search": True})
+    monkeypatch.setattr("app.main.search_music", fake_search)
+    monkeypatch.setattr(
+        "app.main.lookup_music_album_for_track",
+        lambda **_kwargs: {
+            "artist": "Betty Booom & J Fitz",
+            "track": "Puttin' On the Ritz (Electro Swing Mix)",
+            "album": "Booombastic",
+            "albums": ["Booombastic"],
+            "source": "iTunes",
+        },
+    )
+    response = client.get(
+        "/api/music?hide_grabbed=0&q=puttin%27+on+the+riz+%28electro+swing+mix%29+von+betty+booom+%26+j+fitz"
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["album_fallback"]["album"] == "Booombastic"
+    assert data["album_fallback"]["track"] == "Puttin' On the Ritz (Electro Swing Mix)"
+    assert data["items"][0]["album"] == "Booombastic"
+    assert data["items"][0]["contains_track"] == "Puttin' On the Ritz (Electro Swing Mix)"
+    assert all(item["artist"] != "Shaggy" for item in data["items"])
