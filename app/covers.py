@@ -201,6 +201,18 @@ def forget_music_cover(title: str, artist: str = "", album: str = "") -> None:
             _write_cache(data)
 
 
+def lookup_music_album_for_track(query: str = "", artist: str = "", track: str = "") -> dict[str, Any]:
+    query = (query or "").strip()
+    artist = (artist or "").strip()
+    track = (track or "").strip()
+    if not track and not query:
+        return {}
+    found = _musicbrainz_recording(artist, track, query)
+    if not found:
+        found = _itunes_song(artist, track, query)
+    return found
+
+
 def lookup_music_info(title: str, artist: str = "", album: str = "") -> dict[str, Any]:
     parsed = parse_music_release(title)
     info = {
@@ -289,6 +301,112 @@ def _musicbrainz_release(artist: str, album: str, title: str) -> dict[str, Any]:
             continue
         return release if isinstance(release, dict) else {}
     return releases[0] if releases and isinstance(releases[0], dict) else {}
+
+
+def _musicbrainz_recording(artist: str, track: str, query: str) -> dict[str, Any]:
+    global _MB_LAST
+    parts = []
+    if track:
+        parts.append(f'recording:"{track}"')
+    if artist:
+        parts.append(f'artist:"{artist}"')
+    if not parts and query:
+        parts.append(query)
+    if not parts:
+        return {}
+    params = urlencode({"query": " AND ".join(parts), "fmt": "json", "limit": "8"})
+    with _MB_LOCK:
+        wait = 1.05 - (datetime.now(timezone.utc).timestamp() - _MB_LAST)
+        if wait > 0:
+            threading.Event().wait(wait)
+        data = _get_json("https://musicbrainz.org/ws/2/recording/?" + params)
+        _MB_LAST = datetime.now(timezone.utc).timestamp()
+    wanted_artist = _normalize(artist)
+    wanted_track = _normalize(track)
+    query_norm = _normalize(query)
+    for recording in data.get("recordings") or []:
+        if not isinstance(recording, dict):
+            continue
+        found_track = str(recording.get("title") or "")
+        found_artist = _musicbrainz_artist(recording)
+        if wanted_track and wanted_track not in _normalize(found_track):
+            continue
+        if wanted_artist and wanted_artist not in _normalize(found_artist) and _normalize(found_artist) not in wanted_artist:
+            continue
+        if not wanted_track and query_norm and _normalize(found_track) not in query_norm and query_norm not in _normalize(found_track + " " + found_artist):
+            continue
+        albums = _release_titles(recording.get("releases") or [], found_track)
+        if albums:
+            return {
+                "artist": found_artist or artist,
+                "track": found_track or track,
+                "album": albums[0],
+                "albums": albums,
+                "source": "MusicBrainz",
+            }
+    return {}
+
+
+def _itunes_song(artist: str, track: str, query: str) -> dict[str, Any]:
+    term = " ".join(part for part in [artist, track] if part) or query
+    if not term:
+        return {}
+    params = urlencode({"term": term, "entity": "song", "limit": "8"})
+    data = _get_json("https://itunes.apple.com/search?" + params)
+    wanted_artist = _normalize(artist)
+    wanted_track = _normalize(track)
+    query_norm = _normalize(query)
+    skip_cover = not re.search(r"\b(?:cover|tribute|karaoke)\b", f"{query} {track}", re.I)
+    albums: list[str] = []
+    picked_artist = artist
+    picked_track = track
+    for row in data.get("results") or []:
+        if not isinstance(row, dict):
+            continue
+        found_artist = str(row.get("artistName") or "")
+        found_track = str(row.get("trackName") or "")
+        album = str(row.get("collectionName") or "")
+        blob = f"{found_artist} {found_track} {album}"
+        if skip_cover and re.search(r"\b(?:cover|tribute|karaoke)\b", blob, re.I):
+            continue
+        if wanted_artist and wanted_artist not in _normalize(found_artist):
+            continue
+        if wanted_track and wanted_track not in _normalize(found_track):
+            continue
+        if not wanted_artist and not wanted_track and query_norm:
+            if _normalize(found_artist) not in query_norm and _normalize(found_track) not in query_norm:
+                continue
+        if not picked_artist:
+            picked_artist = found_artist
+        if not picked_track:
+            picked_track = found_track
+        if album and album not in albums:
+            albums.append(album)
+    if not albums:
+        return {}
+    albums = _prefer_album_titles(albums, picked_track)
+    return {
+        "artist": picked_artist,
+        "track": picked_track,
+        "album": albums[0],
+        "albums": albums,
+        "source": "iTunes",
+    }
+
+
+def _release_titles(releases: list[Any], track: str) -> list[str]:
+    albums = []
+    for release in releases:
+        title = str((release or {}).get("title") or "").strip()
+        if title and title not in albums:
+            albums.append(title)
+    return _prefer_album_titles(albums, track)
+
+
+def _prefer_album_titles(albums: list[str], track: str) -> list[str]:
+    track_norm = _normalize(track)
+    ranked = sorted(albums, key=lambda title: (_normalize(title) == track_norm, -len(title)))
+    return ranked[:6]
 
 
 def _musicbrainz_artist(release: dict[str, Any]) -> str:

@@ -20,6 +20,7 @@ const state = {
   musicGenre: "",
   musicYear: "",
   musicFormat: "all",
+  musicHint: "",
   historyMedia: "all",
   loading: false,
 };
@@ -281,6 +282,7 @@ async function loadMusic(reset = false) {
     state.selected.clear();
     state.books = [];
     state.total = 0;
+    state.musicHint = "";
   }
   state.loading = true;
   render();
@@ -302,8 +304,13 @@ async function loadMusic(reset = false) {
     const data = await api(`/api/music?${params.toString()}`);
     state.books = data.items || [];
     state.total = data.total || state.books.length;
+    const fallback = data.album_fallback || {};
+    state.musicHint = fallback.album
+      ? `Keine Einzelveröffentlichung zu «${fallback.track || "diesem Lied"}». Das Lied ist auf «${fallback.album}».`
+      : "";
   } catch (error) {
     state.books = [];
+    state.musicHint = "";
     flash(error.message);
   } finally {
     state.loading = false;
@@ -609,6 +616,7 @@ function renderMusicSearch() {
       ${genreChips()}
       ${listActions()}
     </div>
+    ${state.musicHint ? `<p class="hint">${escapeHtml(state.musicHint)}</p>` : ""}
     <div class="book-list" id="book-list">
       ${state.loading ? `<p class="empty">Lade Musik…</p>` : renderBookRows()}
     </div>
@@ -662,7 +670,7 @@ function renderMusicSearch() {
 }
 
 function renderBookRows() {
-  if (!state.books.length) return `<p class="empty">${isMusic() ? "Keine Musik gefunden." : "Keine Bücher gefunden."}</p>`;
+  if (!state.books.length) return `<p class="empty">${isMusic() ? "Keine Musik gefunden. Aktuelle Lieder liegen im Usenet oft nur als Album vor." : "Keine Bücher gefunden."}</p>`;
   return state.books.map((item) => {
     const checked = state.selected.has(item.guid) ? "checked" : "";
     const cover = coverMarkup(item);

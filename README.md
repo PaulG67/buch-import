@@ -105,6 +105,7 @@ Unter **Suche** bei Musik:
 
 - nach Lied, Interpret, Album, Stil oder Jahr suchen
 - freie Suche, falls du nur einen Teil des Namens kennst
+- wenn ein Lied im Usenet nur als Album vorliegt, sucht die App das passende Album und zeigt einen Hinweis
 - Format und SABnzbd-Kategorie wählen
 - Mit **Vorschau** ein passendes YouTube-Video suchen und anhören, bevor du lädst
 - Ein oder mehrere Titel markieren und an SABnzbd übergeben

@@ -13,6 +13,7 @@ from app.newznab import (
     parse_music_release,
     resolve_cover_url,
     search_books,
+    music_results_match,
     search_music,
     sort_items,
 )
@@ -328,6 +329,15 @@ def test_latest_music_uses_music_feed(monkeypatch):
     assert "3010" in latest[0]["cat"]
     assert "3040" in latest[0]["cat"]
     assert all(item["media"] == "music" for item in result["items"])
+
+
+def test_music_results_match_requires_artist_and_track():
+    items = [{"title": "Offish-Patient Zero EP", "artist": "Offish", "album": "Patient Zero EP"}]
+    assert music_results_match(items, query="Patient Zero")
+    assert not music_results_match(items, query="Taylor Swift Patient Zero")
+    assert not music_results_match([], query="Taylor Swift Patient Zero")
+    album = [{"title": "Taylor Swift-The Life of a Showgirl The Encore", "artist": "Taylor Swift", "album": "The Life of a Showgirl The Encore"}]
+    assert music_results_match(album, artist="Taylor Swift", album="The Life of a Showgirl: The Encore")
 
 
 def test_language_list_from_unlabeled_books():

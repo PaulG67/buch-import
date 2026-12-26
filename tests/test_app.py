@@ -312,3 +312,48 @@ def test_music_list_and_settings_category(tmp_path, monkeypatch):
     assert data["genre"] == "Electronic"
     assert data["year"] == "2001"
     assert "media=music" in data["cover_proxy"]
+
+
+def test_music_track_search_falls_back_to_album(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+
+    def fake_search(*_args, **kwargs):
+        if kwargs.get("album") == "The Life of a Showgirl: The Encore":
+            return {
+                "items": [
+                    {
+                        "guid": "encore-1",
+                        "title": "Taylor Swift-The Life of a Showgirl The Encore-WEB-2026-MyMom",
+                        "artist": "Taylor Swift",
+                        "album": "The Life of a Showgirl The Encore",
+                        "cover": "",
+                        "media": "music",
+                    }
+                ],
+                "total": 1,
+                "offset": 0,
+                "limit": 50,
+            }
+        return {"items": [], "total": 0, "offset": 0, "limit": 50}
+
+    monkeypatch.setattr("app.main._caps", lambda _settings: {"max_limit": 100, "music_search": True})
+    monkeypatch.setattr("app.main.search_music", fake_search)
+    monkeypatch.setattr(
+        "app.main.lookup_music_album_for_track",
+        lambda **_kwargs: {
+            "artist": "Taylor Swift",
+            "track": "Patient Zero",
+            "album": "The Life of a Showgirl: The Encore",
+            "albums": ["The Life of a Showgirl: The Encore"],
+            "source": "iTunes",
+        },
+    )
+    response = client.get("/api/music?hide_grabbed=0&q=Taylor+Swift+Patient+Zero")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["items"][0]["album"] == "The Life of a Showgirl The Encore"
+    assert data["album_fallback"]["track"] == "Patient Zero"
+    assert data["album_fallback"]["album"] == "The Life of a Showgirl: The Encore"

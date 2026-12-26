@@ -445,6 +445,43 @@ def search_music(
     }
 
 
+def music_results_match(
+    items: list[dict[str, Any]],
+    query: str = "",
+    artist: str = "",
+    album: str = "",
+    track: str = "",
+) -> bool:
+    if album:
+        return bool(items)
+    if not items:
+        return False
+    wanted_artist = _fold_music(artist)
+    wanted_track = _fold_music(track)
+    tokens = [token for token in re.findall(r"[a-z0-9äöüß]+", (query or "").lower()) if len(token) > 2]
+    if not wanted_artist and not wanted_track and not tokens:
+        return True
+    for item in items:
+        blob = _fold_music(
+            " ".join(
+                str(item.get(key) or "")
+                for key in ("title", "artist", "album", "track", "booktitle")
+            )
+        )
+        if wanted_artist and wanted_artist not in blob:
+            continue
+        if wanted_track and wanted_track not in blob:
+            continue
+        if tokens and not all(_fold_music(token) in blob for token in tokens):
+            continue
+        return True
+    return False
+
+
+def _fold_music(value: str) -> str:
+    return re.sub(r"[^a-z0-9äöüß]+", "", (value or "").lower())
+
+
 def _enrich_music_item(item: dict[str, Any]) -> dict[str, Any]:
     row = dict(item)
     parsed = parse_music_release(row.get("title") or "")

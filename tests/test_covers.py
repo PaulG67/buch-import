@@ -1,4 +1,13 @@
-from app.covers import _slug_variants, lookup_music_cover, lookup_publication_cover, lookup_publication_info, names_match, parse_release_title, pick_shopify_image
+from app.covers import (
+    _slug_variants,
+    lookup_music_album_for_track,
+    lookup_music_cover,
+    lookup_publication_cover,
+    lookup_publication_info,
+    names_match,
+    parse_release_title,
+    pick_shopify_image,
+)
 
 
 def test_parse_magazine_and_newspaper_titles():
@@ -149,3 +158,32 @@ def test_lookup_music_cover_uses_cover_art_archive(monkeypatch, tmp_path):
     monkeypatch.setattr("app.covers._url_is_image", lambda url: "front-500" in url)
     cover = lookup_music_cover("Daft Punk - Discovery", "Daft Punk", "Discovery")
     assert cover == "https://coverartarchive.org/release/rel-1/front-500"
+
+
+def test_lookup_music_album_for_track_uses_itunes_when_musicbrainz_misses(monkeypatch):
+    def fake_json(url):
+        if "musicbrainz.org" in url:
+            return {}
+        if "itunes.apple.com" in url:
+            return {
+                "results": [
+                    {
+                        "artistName": "Piano Seasons",
+                        "trackName": "Patient Zero (Piano Cover)",
+                        "collectionName": "Patient Zero - EP",
+                    },
+                    {
+                        "artistName": "Taylor Swift",
+                        "trackName": "Patient Zero",
+                        "collectionName": "The Life of a Showgirl: The Encore",
+                    },
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr("app.covers._get_json", fake_json)
+    found = lookup_music_album_for_track(query="Taylor Swift Patient Zero")
+    assert found["artist"] == "Taylor Swift"
+    assert found["track"] == "Patient Zero"
+    assert found["album"] == "The Life of a Showgirl: The Encore"
+    assert found["source"] == "iTunes"

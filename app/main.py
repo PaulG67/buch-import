@@ -47,6 +47,7 @@ from app.users import (
 from app.covers import (
     forget_music_cover,
     forget_publication_cover,
+    lookup_music_album_for_track,
     lookup_music_cover,
     lookup_music_info,
     lookup_publication_cover,
@@ -61,6 +62,7 @@ from app.newznab import (
     fetch_cover,
     fetch_item_details,
     isbn_cover_url,
+    music_results_match,
     nzb_filename,
     resolve_cover_url,
     search_books,
@@ -483,21 +485,58 @@ def create_app() -> Flask:
             limit = 50
         try:
             caps = _caps(settings)
+            query = (request.args.get("q") or "").strip()
+            artist = (request.args.get("artist") or "").strip()
+            album = (request.args.get("album") or "").strip()
+            track = (request.args.get("track") or "").strip()
+            genre = (request.args.get("genre") or "").strip()
+            year = (request.args.get("year") or "").strip()
+            audio_format = request.args.get("format") or "all"
+            sort = request.args.get("sort") or "listed"
             result = search_music(
                 settings["indexer_url"],
                 settings.get("indexer_api_key") or "",
                 caps,
-                query=(request.args.get("q") or "").strip(),
-                artist=(request.args.get("artist") or "").strip(),
-                album=(request.args.get("album") or "").strip(),
-                track=(request.args.get("track") or "").strip(),
-                genre=(request.args.get("genre") or "").strip(),
-                year=(request.args.get("year") or "").strip(),
-                audio_format=request.args.get("format") or "all",
+                query=query,
+                artist=artist,
+                album=album,
+                track=track,
+                genre=genre,
+                year=year,
+                audio_format=audio_format,
                 offset=offset,
                 limit=limit,
-                sort=request.args.get("sort") or "listed",
+                sort=sort,
             )
+            if (query or artist or track) and not album and not music_results_match(
+                result.get("items") or [],
+                query=query,
+                artist=artist,
+                album=album,
+                track=track,
+            ):
+                resolved = lookup_music_album_for_track(query=query, artist=artist, track=track)
+                for album_name in resolved.get("albums") or []:
+                    fallback = search_music(
+                        settings["indexer_url"],
+                        settings.get("indexer_api_key") or "",
+                        caps,
+                        artist=resolved.get("artist") or artist,
+                        album=album_name,
+                        audio_format=audio_format,
+                        offset=offset,
+                        limit=limit,
+                        sort=sort,
+                    )
+                    if fallback.get("items"):
+                        fallback["album_fallback"] = {
+                            "artist": resolved.get("artist") or artist,
+                            "track": resolved.get("track") or track or query,
+                            "album": album_name,
+                            "source": resolved.get("source") or "",
+                        }
+                        result = fallback
+                        break
         except IndexerError as exc:
             return jsonify({"error": str(exc)}), 400
         history = load_history()
