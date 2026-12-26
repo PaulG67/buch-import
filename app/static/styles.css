@@ -387,6 +387,34 @@ body.media-music .cover-preview { width: 220px; max-height: 220px; }
 .preview-track-num { color: var(--muted); font-weight: 700; }
 .preview-track-name { min-width: 0; }
 .preview-track-state { color: var(--muted); font-size: .82rem; font-weight: 650; }
+.preview-song-download {
+  margin-top: .9rem;
+  padding-top: .8rem;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: .7rem;
+}
+.preview-release-list { display: grid; gap: .4rem; max-height: 220px; overflow: auto; }
+.preview-release {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: .65rem;
+  align-items: start;
+  margin: 0;
+  padding: .55rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  cursor: pointer;
+}
+.preview-release.selected,
+.preview-release:has(input:checked) {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, white);
+}
+.preview-release input { margin: .2rem 0 0; accent-color: var(--accent); }
+.preview-release strong { display: block; }
+.preview-release span { color: var(--muted); font-size: .82rem; font-weight: 600; }
 @media (max-width: 640px) {
   .preview-apple { grid-template-columns: 72px 1fr; }
   .preview-artwork { width: 72px; height: 72px; }

@@ -64,6 +64,7 @@ from app.newznab import (
     isbn_cover_url,
     music_item_matches_artist,
     music_results_match,
+    prefer_song_releases,
     nzb_filename,
     resolve_cover_url,
     search_books,
@@ -546,7 +547,6 @@ def create_app() -> Flask:
         except ValueError:
             limit = 50
         try:
-            caps = _caps(settings)
             query = (request.args.get("q") or "").strip()
             artist = (request.args.get("artist") or "").strip()
             album = (request.args.get("album") or "").strip()
@@ -555,10 +555,8 @@ def create_app() -> Flask:
             year = (request.args.get("year") or "").strip()
             audio_format = request.args.get("format") or "all"
             sort = request.args.get("sort") or "listed"
-            result = search_music(
-                settings["indexer_url"],
-                settings.get("indexer_api_key") or "",
-                caps,
+            result = _search_music_results(
+                settings,
                 query=query,
                 artist=artist,
                 album=album,
@@ -570,82 +568,52 @@ def create_app() -> Flask:
                 limit=limit,
                 sort=sort,
             )
-            if (query or artist or track) and not album and not music_results_match(
-                result.get("items") or [],
-                query=query,
-                artist=artist,
-                album=album,
-                track=track,
-            ):
-                resolved = lookup_music_album_for_track(query=query, artist=artist, track=track)
-                fallback_artist = resolved.get("artist") or artist
-                for album_name in resolved.get("albums") or []:
-                    fallback = search_music(
-                        settings["indexer_url"],
-                        settings.get("indexer_api_key") or "",
-                        caps,
-                        artist=fallback_artist,
-                        album=album_name,
-                        audio_format=audio_format,
-                        offset=offset,
-                        limit=limit,
-                        sort=sort,
-                    )
-                    if not fallback.get("items"):
-                        fallback = search_music(
-                            settings["indexer_url"],
-                            settings.get("indexer_api_key") or "",
-                            caps,
-                            album=album_name,
-                            audio_format=audio_format,
-                            offset=offset,
-                            limit=limit,
-                            sort=sort,
-                        )
-                        fallback["items"] = [
-                            item
-                            for item in (fallback.get("items") or [])
-                            if music_item_matches_artist(item, fallback_artist)
-                        ]
-                    if fallback.get("items"):
-                        fallback["album_fallback"] = {
-                            "artist": fallback_artist,
-                            "track": resolved.get("track") or track or query,
-                            "album": album_name,
-                            "source": resolved.get("source") or "",
-                        }
-                        result = fallback
-                        break
         except IndexerError as exc:
             return jsonify({"error": str(exc)}), 400
-        history = load_history()
-        items = []
-        contains_track = str((result.get("album_fallback") or {}).get("track") or "")
-        for item in result["items"]:
-            row = mark_known(item, history)
-            if hide and row["grabbed"]:
-                continue
-            cover = resolve_cover_url(row.get("cover") or "", settings["indexer_url"])
-            row["cover"] = cover
-            title = row.get("title") or ""
-            if cover and allowed_cover_url(cover, settings["indexer_url"]):
-                row["cover_proxy"] = "/api/cover?u=" + _quote(cover)
-            else:
-                row["cover_proxy"] = ""
-            fallback = "/api/cover?media=music&t=" + _quote(title)
-            if row.get("guid"):
-                fallback += "&guid=" + _quote(str(row.get("guid") or ""))
-            if row.get("artist"):
-                fallback += "&artist=" + _quote(str(row.get("artist") or ""))
-            if row.get("album"):
-                fallback += "&album=" + _quote(str(row.get("album") or ""))
-            row["cover_fallback"] = fallback if title else ""
-            row["media"] = "music"
-            if contains_track:
-                row["contains_track"] = contains_track
-            items.append(row)
-        result["items"] = items
+        result["items"] = _public_music_items(result, settings, hide)
         result["hide_grabbed"] = hide
+        return jsonify(result)
+
+    @app.get("/api/music/song")
+    def music_song():
+        settings = load_settings()
+        artist = (request.args.get("artist") or "").strip()
+        track = (request.args.get("track") or "").strip()
+        album = (request.args.get("album") or "").strip()
+        audio_format = request.args.get("format") or "all"
+        if not track:
+            return jsonify({"error": "Für den Download fehlt der Liedtitel"}), 400
+        try:
+            limit = int(request.args.get("limit") or settings.get("page_size") or 50)
+        except ValueError:
+            limit = 50
+        try:
+            result = _search_music_results(
+                settings,
+                artist=artist,
+                track=track,
+                audio_format=audio_format,
+                limit=limit,
+                sort="listed",
+            )
+        except IndexerError as exc:
+            return jsonify({"error": str(exc)}), 400
+        kind = "album" if result.get("album_fallback") else "song"
+        items = list(result.get("items") or [])
+        if kind != "album":
+            items, kind = prefer_song_releases(items, track)
+        result["items"] = items
+        result["kind"] = kind
+        result["artist"] = artist
+        result["track"] = track
+        result["album"] = album
+        result["hint"] = _song_download_hint(kind, track, result.get("album_fallback") or {}, items)
+        public = _public_music_items(result, settings, hide=False)
+        for row in public:
+            row["contains_track"] = track
+            if not row.get("track"):
+                row["track"] = track
+        result["items"] = public
         return jsonify(result)
 
     @app.get("/api/music/preview")
@@ -934,6 +902,130 @@ def _next_cover_url(
         if found and found not in tried:
             return found
     return ""
+
+
+def _search_music_results(
+    settings: dict,
+    *,
+    query: str = "",
+    artist: str = "",
+    album: str = "",
+    track: str = "",
+    genre: str = "",
+    year: str = "",
+    audio_format: str = "all",
+    offset: int = 0,
+    limit: int = 50,
+    sort: str = "listed",
+) -> dict:
+    caps = _caps(settings)
+    result = search_music(
+        settings["indexer_url"],
+        settings.get("indexer_api_key") or "",
+        caps,
+        query=query,
+        artist=artist,
+        album=album,
+        track=track,
+        genre=genre,
+        year=year,
+        audio_format=audio_format,
+        offset=offset,
+        limit=limit,
+        sort=sort,
+    )
+    if (query or artist or track) and not album and not music_results_match(
+        result.get("items") or [],
+        query=query,
+        artist=artist,
+        album=album,
+        track=track,
+    ):
+        resolved = lookup_music_album_for_track(query=query, artist=artist, track=track)
+        fallback_artist = resolved.get("artist") or artist
+        for album_name in resolved.get("albums") or []:
+            fallback = search_music(
+                settings["indexer_url"],
+                settings.get("indexer_api_key") or "",
+                caps,
+                artist=fallback_artist,
+                album=album_name,
+                audio_format=audio_format,
+                offset=offset,
+                limit=limit,
+                sort=sort,
+            )
+            if not fallback.get("items"):
+                fallback = search_music(
+                    settings["indexer_url"],
+                    settings.get("indexer_api_key") or "",
+                    caps,
+                    album=album_name,
+                    audio_format=audio_format,
+                    offset=offset,
+                    limit=limit,
+                    sort=sort,
+                )
+                fallback["items"] = [
+                    item
+                    for item in (fallback.get("items") or [])
+                    if music_item_matches_artist(item, fallback_artist)
+                ]
+            if fallback.get("items"):
+                fallback["album_fallback"] = {
+                    "artist": fallback_artist,
+                    "track": resolved.get("track") or track or query,
+                    "album": album_name,
+                    "source": resolved.get("source") or "",
+                }
+                return fallback
+    return result
+
+
+def _public_music_items(result: dict, settings: dict, hide: bool) -> list[dict]:
+    history = load_history()
+    items = []
+    contains_track = str((result.get("album_fallback") or {}).get("track") or "")
+    for item in result.get("items") or []:
+        row = mark_known(item, history)
+        if hide and row["grabbed"]:
+            continue
+        cover = resolve_cover_url(row.get("cover") or "", settings["indexer_url"])
+        row["cover"] = cover
+        title = row.get("title") or ""
+        if cover and allowed_cover_url(cover, settings["indexer_url"]):
+            row["cover_proxy"] = "/api/cover?u=" + _quote(cover)
+        else:
+            row["cover_proxy"] = ""
+        fallback = "/api/cover?media=music&t=" + _quote(title)
+        if row.get("guid"):
+            fallback += "&guid=" + _quote(str(row.get("guid") or ""))
+        if row.get("artist"):
+            fallback += "&artist=" + _quote(str(row.get("artist") or ""))
+        if row.get("album"):
+            fallback += "&album=" + _quote(str(row.get("album") or ""))
+        row["cover_fallback"] = fallback if title else ""
+        row["media"] = "music"
+        if contains_track:
+            row["contains_track"] = contains_track
+        items.append(row)
+    return items
+
+
+def _song_download_hint(kind: str, track: str, fallback: dict, items: list) -> str:
+    song = track or "dieses Lied"
+    if not items:
+        return f"Keine Veröffentlichung für «{song}» gefunden."
+    if kind == "single":
+        return f"Einzelveröffentlichung für «{song}». Es wird nur dieses Lied geladen."
+    if kind == "album":
+        album_name = str(fallback.get("album") or "dem Album")
+        return (
+            f"Im Usenet gibt es keine Einzelveröffentlichung von «{song}». "
+            f"«{song}» ist auf dem Album «{album_name}» vorhanden. "
+            "Die Playlist gilt danach für dieses eine Lied."
+        )
+    return f"Treffer für «{song}». Wähle die passende Veröffentlichung."
 
 
 def _require_navidrome(settings: dict) -> None:

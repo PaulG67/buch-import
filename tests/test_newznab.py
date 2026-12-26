@@ -15,7 +15,9 @@ from app.newznab import (
     primary_music_artist,
     resolve_cover_url,
     search_books,
+    music_item_is_single,
     music_results_match,
+    prefer_song_releases,
     search_music,
     sort_items,
 )
@@ -260,6 +262,26 @@ def test_parse_music_release_reads_artist_album_and_year():
     assert parsed["artist"] == "Daft Punk"
     assert parsed["album"] == "Random Access Memories"
     assert parsed["year"] == "2013"
+    single = parse_music_release("Daft Punk - Aerodynamic SINGLE WEB FLAC")
+    assert single["track"] == "Aerodynamic"
+    assert music_item_is_single(
+        {"title": "Daft Punk - Aerodynamic SINGLE WEB FLAC", "artist": "Daft Punk", "album": "Aerodynamic", "track": "Aerodynamic"},
+        "Aerodynamic",
+    )
+    assert not music_item_is_single(
+        {"title": "Daft Punk - Discovery WEB FLAC", "artist": "Daft Punk", "album": "Discovery"},
+        "Aerodynamic",
+    )
+    picked, kind = prefer_song_releases(
+        [
+            {"title": "Daft Punk - Discovery WEB FLAC", "artist": "Daft Punk", "album": "Discovery"},
+            {"title": "Daft Punk - Aerodynamic SINGLE WEB FLAC", "artist": "Daft Punk", "album": "Aerodynamic", "track": "Aerodynamic"},
+        ],
+        "Aerodynamic",
+    )
+    assert kind == "single"
+    assert len(picked) == 1
+    assert picked[0]["album"] == "Aerodynamic"
     dotted = parse_music_release("DaftPunk-Discovery-WEB-FLAC")
     assert dotted["artist"] == "DaftPunk"
     assert dotted["album"] == "Discovery"

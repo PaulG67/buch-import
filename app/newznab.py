@@ -506,6 +506,36 @@ def music_results_match(
     return False
 
 
+def music_item_is_single(item: dict[str, Any], track: str) -> bool:
+    wanted = _fold_music(track)
+    if not wanted:
+        return False
+    title = str(item.get("title") or "")
+    parsed = parse_music_release(title)
+    parsed_track = _fold_music(str(item.get("track") or parsed.get("track") or ""))
+    album = _fold_music(str(item.get("album") or parsed.get("album") or ""))
+    blob = _fold_music(
+        " ".join(str(item.get(key) or "") for key in ("title", "artist", "album", "track", "booktitle"))
+    )
+    if wanted not in blob and parsed_track != wanted and album != wanted:
+        return False
+    if parsed_track and (parsed_track == wanted or wanted in parsed_track or parsed_track in wanted):
+        return True
+    if re.search(r"\bSINGLE\b", title, re.I):
+        return True
+    return bool(album and album == wanted)
+
+
+def prefer_song_releases(items: list[dict[str, Any]], track: str) -> tuple[list[dict[str, Any]], str]:
+    rows = list(items or [])
+    singles = [item for item in rows if music_item_is_single(item, track)]
+    if singles:
+        return singles, "single"
+    if rows:
+        return rows, "song"
+    return [], "song"
+
+
 def _fold_music(value: str) -> str:
     return re.sub(r"[^a-z0-9äöüß]+", "", (value or "").lower())
 

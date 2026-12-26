@@ -1030,14 +1030,14 @@ function bindPlaylistOptions(root) {
     row.addEventListener("click", () => {
       const input = row.querySelector("input[type=radio]");
       if (input) input.checked = true;
-      const newInput = root.querySelector("#playlist-new, #grab-playlist-new");
+      const newInput = root.querySelector("#playlist-new, #grab-playlist-new, #preview-playlist-new");
       if (newInput) newInput.value = "";
       sync();
     });
     const input = row.querySelector("input[type=radio]");
     if (input) input.addEventListener("change", sync);
   });
-  const newInput = root.querySelector("#playlist-new, #grab-playlist-new");
+  const newInput = root.querySelector("#playlist-new, #grab-playlist-new, #preview-playlist-new");
   if (newInput) {
     newInput.addEventListener("input", () => {
       if (newInput.value.trim()) {
@@ -1052,7 +1052,7 @@ function bindPlaylistOptions(root) {
 }
 
 function readPlaylistChoice(root) {
-  const newField = root.querySelector("#playlist-new, #grab-playlist-new");
+  const newField = root.querySelector("#playlist-new, #grab-playlist-new, #preview-playlist-new");
   const newName = newField ? newField.value.trim() : "";
   if (newName) return { id: "", name: newName, isNew: true };
   const chosen = root.querySelector("input[name=playlist-id]:checked");
@@ -1408,6 +1408,153 @@ async function openMusicPreview(item) {
   renderYoutubePreview(modal, data, preview);
 }
 
+function previewSongChoice(track, artist, album) {
+  return {
+    track: String(track || "").trim(),
+    artist: String(artist || "").trim(),
+    album: String(album || "").trim(),
+  };
+}
+
+function previewDownloadMarkup(song) {
+  if (!song || !song.track) return "";
+  return `
+    <div class="preview-song-download" id="preview-song-download">
+      <div class="actions">
+        <button type="button" class="primary" id="preview-download-song">Dieses Lied herunterladen</button>
+      </div>
+      <p class="hint">Lädt nur «${escapeHtml(song.track)}». Eine Playlist kannst du danach wählen.</p>
+      <div id="preview-download-panel"></div>
+    </div>
+  `;
+}
+
+function bindPreviewDownload(modal, song) {
+  const button = modal.querySelector("#preview-download-song");
+  if (!button || !song || !song.track) return;
+  button.onclick = () => openPreviewSongDownload(modal, song);
+}
+
+async function openPreviewSongDownload(modal, song) {
+  const panel = modal.querySelector("#preview-download-panel");
+  const button = modal.querySelector("#preview-download-song");
+  if (!panel) return;
+  if (button) button.disabled = true;
+  panel.innerHTML = `<p class="hint">Suche «${escapeHtml(song.track)}»…</p>`;
+  const params = new URLSearchParams({
+    artist: song.artist || "",
+    track: song.track || "",
+    album: song.album || "",
+    format: state.musicFormat || "all",
+  });
+  try {
+    const data = await api(`/api/music/song?${params.toString()}`);
+    let playlists = [];
+    if (navidromeReady()) {
+      try {
+        playlists = await loadPlaylistChoices();
+      } catch (_error) {
+        playlists = [];
+      }
+    }
+    if (!document.getElementById("preview-modal")) return;
+    renderPreviewSongDownload(modal, song, data, playlists);
+  } catch (error) {
+    if (!document.getElementById("preview-modal")) return;
+    panel.innerHTML = `<p class="hint">${escapeHtml(error.message)}</p>`;
+  } finally {
+    const current = modal.querySelector("#preview-download-song");
+    if (current) current.disabled = false;
+  }
+}
+
+function renderPreviewSongDownload(modal, song, data, playlists) {
+  const panel = modal.querySelector("#preview-download-panel");
+  if (!panel) return;
+  const items = data.items || [];
+  const selectedId = items.length === 1 ? items[0].guid : "";
+  const playlistBlock = navidromeReady()
+    ? `
+      <p class="playlist-picked">Noch keine Playlist gewählt.</p>
+      <div class="playlist-form">
+        <fieldset class="playlist-choice">
+          <legend>Playlist für «${escapeHtml(song.track)}»</legend>
+          ${playlistListMarkup(playlists, "")}
+        </fieldset>
+        <label>Neue Playlist
+          <input id="preview-playlist-new" type="text" placeholder="Name der neuen Playlist" />
+        </label>
+      </div>
+    `
+    : "";
+  panel.innerHTML = `
+    <p class="hint">${escapeHtml(data.hint || "")}</p>
+    ${items.length ? `
+      <div class="preview-release-list" role="radiogroup" aria-label="Veröffentlichung für dieses Lied">
+        ${items.map((entry) => `
+          <label class="preview-release${entry.guid === selectedId ? " selected" : ""}">
+            <input type="radio" name="preview-release" value="${escapeHtml(entry.guid || "")}" ${entry.guid === selectedId ? "checked" : ""} />
+            <span>
+              <strong>${escapeHtml(entry.album || entry.title || "Titel")}</strong>
+              <span>${escapeHtml([entry.artist, entry.track || entry.contains_track, entry.size ? formatSize(entry.size) : "", entry.grabbed ? "schon geladen" : ""].filter(Boolean).join(" · "))}</span>
+            </span>
+          </label>
+        `).join("")}
+      </div>
+    ` : ""}
+    ${playlistBlock}
+    ${items.length ? `
+      <div class="actions">
+        <button type="button" class="primary" id="preview-song-grab">An SABnzbd</button>
+        <button type="button" id="preview-song-nzb">NZB speichern</button>
+      </div>
+    ` : ""}
+  `;
+  const syncRelease = () => {
+    panel.querySelectorAll(".preview-release").forEach((row) => {
+      const input = row.querySelector("input[type=radio]");
+      row.classList.toggle("selected", Boolean(input && input.checked));
+    });
+  };
+  panel.querySelectorAll(".preview-release").forEach((row) => {
+    row.addEventListener("click", () => {
+      const input = row.querySelector("input[type=radio]");
+      if (input) input.checked = true;
+      syncRelease();
+    });
+  });
+  if (navidromeReady()) bindPlaylistOptions(panel);
+  const chosenItem = () => {
+    const picked = panel.querySelector("input[name=preview-release]:checked");
+    if (!picked) return null;
+    return items.find((entry) => entry.guid === picked.value) || null;
+  };
+  const grab = panel.querySelector("#preview-song-grab");
+  if (grab) {
+    grab.onclick = async () => {
+      const chosen = chosenItem();
+      if (!chosen) {
+        flash("Bitte zuerst eine Veröffentlichung wählen.");
+        return;
+      }
+      const choice = navidromeReady() ? readPlaylistChoice(panel) : null;
+      if (choice) rememberPlaylist(chosen, choice);
+      await finishGrab([chosen]);
+    };
+  }
+  const nzb = panel.querySelector("#preview-song-nzb");
+  if (nzb) {
+    nzb.onclick = async () => {
+      const chosen = chosenItem();
+      if (!chosen) {
+        flash("Bitte zuerst eine Veröffentlichung wählen.");
+        return;
+      }
+      await downloadSelected([chosen]);
+    };
+  }
+}
+
 function renderAppleAlbumPreview(modal, data, item) {
   const tracks = data.tracks || [];
   let index = Number.isInteger(data.selected) ? data.selected : 0;
@@ -1441,11 +1588,13 @@ function renderAppleAlbumPreview(modal, data, item) {
         `).join("")}
       </ol>
       ${current.embed ? `<iframe class="preview-frame preview-frame-apple" src="${escapeHtml(current.embed)}" title="Apple-Music-Vorschau" allow="autoplay *; encrypted-media *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"></iframe>` : ""}
+      ${previewDownloadMarkup(previewSongChoice(current.title, current.artist || artist, album))}
       <div class="actions" style="margin-top:.8rem">
         ${current.url || data.url ? `<a class="btn" href="${escapeHtml(current.url || data.url)}" target="_blank" rel="noopener">Auf Apple Music öffnen</a>` : ""}
       </div>
     `;
     modal.querySelector(".modal-close").onclick = closeMusicPreview;
+    bindPreviewDownload(modal, previewSongChoice(current.title, current.artist || artist, album));
     modal.querySelectorAll(".preview-track").forEach((button) => {
       button.onclick = () => {
         const next = Number(button.dataset.index);
@@ -1483,11 +1632,13 @@ function renderApplePreview(modal, data, item) {
       </div>
     </div>
     ${data.embed ? `<iframe class="preview-frame preview-frame-apple" src="${escapeHtml(data.embed)}" title="Apple-Music-Vorschau" allow="autoplay *; encrypted-media *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"></iframe>` : ""}
+    ${previewDownloadMarkup(previewSongChoice(title, artist, album))}
     <div class="actions" style="margin-top:.8rem">
       ${data.url ? `<a class="btn" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Auf Apple Music öffnen</a>` : ""}
     </div>
   `;
   modal.querySelector(".modal-close").onclick = closeMusicPreview;
+  bindPreviewDownload(modal, previewSongChoice(title, artist, album));
 }
 
 function renderYoutubePreview(modal, data, item) {
@@ -1504,6 +1655,7 @@ function renderYoutubePreview(modal, data, item) {
       <p class="hint">${escapeHtml(current.channel || "YouTube")}${data.query ? " · Suche: " + escapeHtml(data.query) : ""} · ${index + 1} / ${items.length}</p>
       ${current.embed ? `<iframe class="preview-frame" src="${escapeHtml(previewEmbedUrl(current.embed))}" title="YouTube-Vorschau" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>` : ""}
       <p class="hint">Falls das Video hier nicht startet, öffne es auf YouTube.</p>
+      ${previewDownloadMarkup(previewSongChoice(item.track || data.title || item.title, item.artist, item.album))}
       <div class="actions" style="margin-top:.8rem">
         <button type="button" id="preview-next" ${items.length < 2 ? "disabled" : ""}>Anderer Treffer</button>
         ${current.url ? `<a class="btn" href="${escapeHtml(current.url)}" target="_blank" rel="noopener">Auf YouTube öffnen</a>` : ""}
@@ -1511,6 +1663,7 @@ function renderYoutubePreview(modal, data, item) {
       </div>
     `;
     modal.querySelector(".modal-close").onclick = closeMusicPreview;
+    bindPreviewDownload(modal, previewSongChoice(item.track || data.title || item.title, item.artist, item.album));
     const next = document.getElementById("preview-next");
     if (next) {
       next.onclick = () => {

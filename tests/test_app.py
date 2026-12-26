@@ -425,6 +425,107 @@ def test_music_album_fallback_uses_main_artist(tmp_path, monkeypatch):
     assert all(item["artist"] != "Shaggy" for item in data["items"])
 
 
+def test_music_song_download_prefers_single(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+
+    def fake_search(*_args, **kwargs):
+        if kwargs.get("track") == "Aerodynamic":
+            return {
+                "items": [
+                    {
+                        "guid": "album-1",
+                        "title": "Daft Punk - Discovery WEB FLAC",
+                        "artist": "Daft Punk",
+                        "album": "Discovery",
+                        "cover": "",
+                        "media": "music",
+                        "nzb_url": "https://example.test/album.nzb",
+                    },
+                    {
+                        "guid": "single-1",
+                        "title": "Daft Punk - Aerodynamic SINGLE WEB FLAC",
+                        "artist": "Daft Punk",
+                        "album": "Aerodynamic",
+                        "track": "Aerodynamic",
+                        "cover": "",
+                        "media": "music",
+                        "nzb_url": "https://example.test/single.nzb",
+                    },
+                ],
+                "total": 2,
+                "offset": 0,
+                "limit": 50,
+            }
+        return {"items": [], "total": 0, "offset": 0, "limit": 50}
+
+    monkeypatch.setattr("app.main._caps", lambda _settings: {"max_limit": 100, "music_search": True})
+    monkeypatch.setattr("app.main.search_music", fake_search)
+    missing = client.get("/api/music/song?artist=Daft+Punk")
+    assert missing.status_code == 400
+    assert "Liedtitel" in missing.get_json()["error"]
+
+    response = client.get("/api/music/song?artist=Daft+Punk&track=Aerodynamic")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["kind"] == "single"
+    assert data["track"] == "Aerodynamic"
+    assert len(data["items"]) == 1
+    assert data["items"][0]["guid"] == "single-1"
+    assert data["items"][0]["contains_track"] == "Aerodynamic"
+    assert "Einzelveröffentlichung" in data["hint"]
+
+
+def test_music_song_download_falls_back_to_album(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+
+    def fake_search(*_args, **kwargs):
+        if kwargs.get("album") == "Discovery":
+            return {
+                "items": [
+                    {
+                        "guid": "discovery-1",
+                        "title": "Daft Punk - Discovery WEB FLAC",
+                        "artist": "Daft Punk",
+                        "album": "Discovery",
+                        "cover": "",
+                        "media": "music",
+                        "nzb_url": "https://example.test/discovery.nzb",
+                    }
+                ],
+                "total": 1,
+                "offset": 0,
+                "limit": 50,
+            }
+        return {"items": [], "total": 0, "offset": 0, "limit": 50}
+
+    monkeypatch.setattr("app.main._caps", lambda _settings: {"max_limit": 100, "music_search": True})
+    monkeypatch.setattr("app.main.search_music", fake_search)
+    monkeypatch.setattr(
+        "app.main.lookup_music_album_for_track",
+        lambda **_kwargs: {
+            "artist": "Daft Punk",
+            "track": "Aerodynamic",
+            "album": "Discovery",
+            "albums": ["Discovery"],
+            "source": "iTunes",
+        },
+    )
+    response = client.get("/api/music/song?artist=Daft+Punk&track=Aerodynamic&album=Discovery")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["kind"] == "album"
+    assert data["album_fallback"]["album"] == "Discovery"
+    assert data["items"][0]["contains_track"] == "Aerodynamic"
+    assert "keine Einzelveröffentlichung" in data["hint"]
+    assert "Playlist gilt danach für dieses eine Lied" in data["hint"]
+
+
 def test_navidrome_settings_hide_password(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     app = create_app()
@@ -453,7 +554,7 @@ def test_navidrome_settings_hide_password(tmp_path, monkeypatch):
     assert meta["settings"]["navidrome_password"] == ""
     health = client.get("/health").get_json()
     assert health["navidrome"] is True
-    assert health["version"] == "1.4.12"
+    assert health["version"] == "1.4.13"
 
 
 def test_navidrome_playlist_adds_only_chosen_song(tmp_path, monkeypatch):
