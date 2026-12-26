@@ -1412,7 +1412,7 @@ function renderAppleAlbumPreview(modal, data, item) {
   const tracks = data.tracks || [];
   let index = Number.isInteger(data.selected) ? data.selected : 0;
   if (index < 0 || index >= tracks.length) index = 0;
-  const renderAlbum = () => {
+  const renderAlbum = (autoplay = false) => {
     const current = tracks[index] || {};
     const artist = data.artist || item.artist || "";
     const album = data.album || data.title || item.album || "";
@@ -1426,7 +1426,7 @@ function renderAppleAlbumPreview(modal, data, item) {
         <div>
           <p class="preview-apple-meta">${escapeHtml(artist)}</p>
           <p class="hint">Album mit ${tracks.length} Titeln. Wähle ein Lied zum Prüfen. Jede Vorschau dauert 30 Sekunden.</p>
-          ${current.preview_url ? `<audio class="preview-audio" controls preload="metadata" src="${escapeHtml(current.preview_url)}"></audio>` : `<p class="hint">Für «${escapeHtml(current.title || "dieses Lied")}» gibt es keine Vorschau.</p>`}
+          ${current.preview_url ? `<audio class="preview-audio" controls preload="auto" src="${escapeHtml(current.preview_url)}"${autoplay ? " autoplay" : ""}></audio>` : `<p class="hint">Für «${escapeHtml(current.title || "dieses Lied")}» gibt es keine Vorschau.</p>`}
         </div>
       </div>
       <ol class="preview-track-list">
@@ -1453,7 +1453,12 @@ function renderAppleAlbumPreview(modal, data, item) {
         const audio = modal.querySelector("audio");
         if (audio) audio.pause();
         index = next;
-        renderAlbum();
+        renderAlbum(true);
+        const nextAudio = modal.querySelector("audio");
+        if (nextAudio) {
+          const play = nextAudio.play();
+          if (play && typeof play.catch === "function") play.catch(() => {});
+        }
       };
     });
   };
