@@ -306,7 +306,7 @@ async function loadMusic(reset = false) {
     state.total = data.total || state.books.length;
     const fallback = data.album_fallback || {};
     state.musicHint = fallback.album
-      ? `Keine Einzelveröffentlichung zu «${fallback.track || "diesem Lied"}». Das Lied ist auf «${fallback.album}».`
+      ? `«${fallback.track || "Dieses Lied"}» ist auf dem Album «${fallback.album}» vorhanden. Im Usenet gibt es keine Einzelveröffentlichung.`
       : "";
   } catch (error) {
     state.books = [];
@@ -684,6 +684,7 @@ function renderBookRows() {
         ${cover}
         <div>
           <h2><button type="button" class="book-title">${escapeHtml(heading || item.title)}</button></h2>
+          ${isMusic() && item.contains_track ? `<p class="track-on-album-note">«${escapeHtml(item.contains_track)}» ist auf diesem Album vorhanden.</p>` : ""}
           <div class="meta">
             ${isMusic() && item.artist ? `<span>${escapeHtml(item.artist)}</span>` : ""}
             ${!isMusic() && item.author ? `<span>${escapeHtml(item.author)}</span>` : ""}
@@ -695,6 +696,7 @@ function renderBookRows() {
           </div>
           <div class="tags">
             ${item.category ? `<span class="tag">${escapeHtml(item.category)}</span>` : ""}
+            ${isMusic() && item.contains_track ? `<span class="tag track-on-album">«${escapeHtml(item.contains_track)}» ist auf diesem Album</span>` : ""}
             ${!isMusic() && item.language ? `<span class="tag">${escapeHtml(item.language)}</span>` : ""}
             ${isMusic() && item.genre ? `<span class="tag">${escapeHtml(shortGenre(item.genre))}</span>` : ""}
             ${isMusic() && item.label ? `<span class="tag">${escapeHtml(item.label)}</span>` : ""}
@@ -1062,6 +1064,7 @@ async function openBookDetails(item, coverImg) {
         ${music ? "" : detailRow("Name", !data.booktitle && data.name ? data.name : "")}
         ${music ? detailRow("Interpret", data.artist || item.artist || data.author || item.author) : detailRow("Autor", data.author || item.author)}
         ${music ? detailRow("Lied", data.track || item.track) : ""}
+        ${music && item.contains_track ? detailRow("Gesuchtes Lied", `«${item.contains_track}» ist auf diesem Album vorhanden`) : ""}
         ${music ? "" : detailRow("ISBN", data.isbn || item.isbn)}
         ${music ? detailRow("Label", data.label || item.label) : detailRow("Verlag", data.publisher || item.publisher)}
         ${music ? detailRow("Stil", data.genre || item.genre) : detailRow("Sprache", data.language || item.language)}

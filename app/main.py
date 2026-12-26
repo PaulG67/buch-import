@@ -541,6 +541,7 @@ def create_app() -> Flask:
             return jsonify({"error": str(exc)}), 400
         history = load_history()
         items = []
+        contains_track = str((result.get("album_fallback") or {}).get("track") or "")
         for item in result["items"]:
             row = mark_known(item, history)
             if hide and row["grabbed"]:
@@ -561,6 +562,8 @@ def create_app() -> Flask:
                 fallback += "&album=" + _quote(str(row.get("album") or ""))
             row["cover_fallback"] = fallback if title else ""
             row["media"] = "music"
+            if contains_track:
+                row["contains_track"] = contains_track
             items.append(row)
         result["items"] = items
         result["hide_grabbed"] = hide

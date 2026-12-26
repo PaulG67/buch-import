@@ -357,6 +357,7 @@ def test_music_track_search_falls_back_to_album(tmp_path, monkeypatch):
     assert data["items"][0]["album"] == "The Life of a Showgirl The Encore"
     assert data["album_fallback"]["track"] == "Patient Zero"
     assert data["album_fallback"]["album"] == "The Life of a Showgirl: The Encore"
+    assert data["items"][0]["contains_track"] == "Patient Zero"
 
     response = client.get("/api/music?hide_grabbed=0&q=patient+zero+taylor")
     assert response.status_code == 200

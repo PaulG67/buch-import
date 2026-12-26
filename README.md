@@ -105,13 +105,13 @@ Unter **Suche** bei Musik:
 
 - nach Lied, Interpret, Album, Stil oder Jahr suchen
 - freie Suche, falls du nur einen Teil des Namens kennst
-- wenn ein Lied im Usenet nur als Album vorliegt, sucht die App das passende Album und zeigt einen Hinweis
+- wenn ein Lied im Usenet nur als Album vorliegt, sucht die App das passende Album und zeigt am Treffer, dass das Lied auf diesem Album vorhanden ist
 - die freie Suche darf Lied und Interpret in beliebiger Reihenfolge und unvollständig enthalten, zum Beispiel `patient zero taylor`
 - Format und SABnzbd-Kategorie wählen
 - Mit **Vorschau** ein passendes YouTube-Video suchen und anhören, bevor du lädst
 - Ein oder mehrere Titel markieren und an SABnzbd übergeben
 
-Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN, bei Magazinen, Zeitungen und Comics über den Titel oder bei Musik über MusicBrainz sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift, zum Comic oder zur Musik.
+Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN, bei Magazinen, Zeitungen und Comics über den Titel oder bei Musik über MusicBrainz und iTunes sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift, zum Comic oder zur Musik.
 
 Schon übergebene Titel lassen sich ausblenden. Erkennt die App denselben Titel erneut, etwa über ISBN oder Autor und Titel beziehungsweise Interpret und Album, markiert sie ihn und fragt vor dem erneuten Senden nach. Der Verlauf zeigt Bücher und Musik getrennt.
 

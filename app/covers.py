@@ -184,6 +184,8 @@ def lookup_music_cover(title: str, artist: str = "", album: str = "", skip_urls:
     if cached is not None and cached not in skip:
         return cached
     cover = _musicbrainz_cover(artist, album, title)
+    if not cover or cover in skip:
+        cover = _itunes_cover(artist, album, title)
     if cover in skip:
         cover = ""
     _cache_set(key, cover)
@@ -249,7 +251,7 @@ def lookup_music_info(title: str, artist: str = "", album: str = "") -> dict[str
 
 
 def _music_cache_key(artist: str, album: str, title: str) -> str:
-    return "v2|music|" + _normalize(artist) + "|" + _normalize(album or title)
+    return "v3|music|" + _normalize(artist) + "|" + _normalize(album or title)
 
 
 def _musicbrainz_cover(artist: str, album: str, title: str) -> str:
@@ -268,6 +270,46 @@ def _musicbrainz_cover(artist: str, album: str, title: str) -> str:
         if _url_is_image(cover):
             return cover
     return ""
+
+
+def _itunes_cover(artist: str, album: str, title: str) -> str:
+    parsed = parse_music_release(title)
+    artist = (artist or parsed.get("artist") or "").strip()
+    album = (album or parsed.get("album") or parsed.get("track") or "").strip()
+    term = " ".join(part for part in [artist, album] if part) or (title or "").strip()
+    if not term:
+        return ""
+    params = urlencode({"term": term, "entity": "album", "limit": "8"})
+    data = _get_json("https://itunes.apple.com/search?" + params)
+    wanted_artist = _normalize(artist)
+    wanted_album = _normalize(album)
+    skip_alt = not _SKIP_ALT_MUSIC_RE.search(f"{title} {album}")
+    for row in data.get("results") or []:
+        if not isinstance(row, dict):
+            continue
+        found_artist = str(row.get("artistName") or "")
+        found_album = str(row.get("collectionName") or "")
+        blob = f"{found_artist} {found_album}"
+        if skip_alt and _SKIP_ALT_MUSIC_RE.search(blob):
+            continue
+        if wanted_artist and wanted_artist not in _normalize(found_artist) and _normalize(found_artist) not in wanted_artist:
+            continue
+        if wanted_album:
+            found_norm = _normalize(found_album)
+            if wanted_album not in found_norm and found_norm not in wanted_album:
+                continue
+        artwork = str(row.get("artworkUrl100") or row.get("artworkUrl60") or "")
+        cover = _itunes_artwork_url(artwork)
+        if cover and _url_is_image(cover):
+            return cover
+    return ""
+
+
+def _itunes_artwork_url(url: str) -> str:
+    text = (url or "").strip()
+    if not text:
+        return ""
+    return re.sub(r"/\d+x\d+bb\.", "/600x600bb.", text)
 
 
 _MB_LOCK = threading.Lock()

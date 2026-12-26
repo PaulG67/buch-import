@@ -299,6 +299,18 @@ body.media-music .details-cover { height: 120px; }
   font-size: .75rem;
   background: #f7fafc;
 }
+.tag.track-on-album {
+  border-color: #b7e0c6;
+  background: #e8f6ee;
+  color: var(--ok);
+  font-weight: 600;
+}
+.track-on-album-note {
+  margin: .15rem 0 .2rem;
+  color: var(--ok);
+  font-size: .88rem;
+  font-weight: 600;
+}
 .book-actions { display: flex; flex-direction: column; gap: .35rem; }
 .settings-stack { display: grid; gap: .9rem; }
 .settings-stack h2 { margin: 0 0 .35rem; font-size: 1.1rem; }

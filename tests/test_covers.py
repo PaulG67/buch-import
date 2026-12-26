@@ -160,6 +160,37 @@ def test_lookup_music_cover_uses_cover_art_archive(monkeypatch, tmp_path):
     assert cover == "https://coverartarchive.org/release/rel-1/front-500"
 
 
+def test_lookup_music_cover_uses_itunes_when_musicbrainz_misses(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr("app.covers._musicbrainz_cover", lambda *_args, **_kwargs: "")
+    monkeypatch.setattr(
+        "app.covers._get_json",
+        lambda url: {
+            "results": [
+                {
+                    "artistName": "Piano Covers",
+                    "collectionName": "Taylor Swift - The Life of a Showgirl - Piano Covers",
+                    "artworkUrl100": "https://example.test/piano/100x100bb.jpg",
+                },
+                {
+                    "artistName": "Taylor Swift",
+                    "collectionName": "The Life of a Showgirl: The Encore",
+                    "artworkUrl100": "https://example.test/encore/100x100bb.jpg",
+                },
+            ]
+        }
+        if "itunes.apple.com" in url
+        else {},
+    )
+    monkeypatch.setattr("app.covers._url_is_image", lambda url: "encore/600x600bb.jpg" in url)
+    cover = lookup_music_cover(
+        "Taylor Swift-The Life of a Showgirl  The Encore-WEB-2026-MyMom",
+        "Taylor Swift",
+        "The Life of a Showgirl The Encore",
+    )
+    assert cover == "https://example.test/encore/600x600bb.jpg"
+
+
 def test_lookup_music_album_for_track_uses_itunes_when_musicbrainz_misses(monkeypatch):
     def fake_json(url):
         if "musicbrainz.org" in url:
