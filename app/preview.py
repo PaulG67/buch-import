@@ -68,28 +68,39 @@ def preview_query(title: str = "", artist: str = "", album: str = "", track: str
     return (album or track or _clean_preview_text(title) or "").strip()
 
 
+def resolve_preview_target(
+    title: str = "",
+    artist: str = "",
+    album: str = "",
+    track: str = "",
+) -> tuple[str, str, str, bool]:
+    parsed = parse_music_release(title)
+    artist = _clean_preview_text(artist or parsed.get("artist") or "")
+    album = _clean_preview_text(album or parsed.get("album") or "")
+    explicit = _clean_preview_text(track or parsed.get("track") or "")
+    if explicit:
+        return artist, album, explicit, False
+    inferred = album or _clean_preview_text(title)
+    return artist, album, inferred, True
+
+
 def find_music_preview(
     title: str = "",
     artist: str = "",
     album: str = "",
     track: str = "",
 ) -> dict[str, Any]:
-    parsed = parse_music_release(title)
-    artist = _clean_preview_text(artist or parsed.get("artist") or "")
-    album = _clean_preview_text(album or parsed.get("album") or "")
-    track = _clean_preview_text(track or parsed.get("track") or "")
+    artist, album, track, inferred = resolve_preview_target(title, artist, album, track)
     if not track:
-        raise PreviewError(
-            "Für die Vorschau fehlt der Liedtitel. Gib das Lied in der Suche an oder öffne einen Treffer, bei dem das Lied bekannt ist."
-        )
+        raise PreviewError("Für die Vorschau fehlt ein Musiktitel")
     query = preview_query(title, artist, album, track)
     if not query:
         raise PreviewError("Für die Vorschau fehlt ein Musiktitel")
-    cache_key = f"{query}|{album}".lower()
+    cache_key = f"{query}|{album}|{int(inferred)}".lower()
     cached = _cache_get(cache_key)
     if cached:
         return cached
-    apple = _find_apple_preview(artist=artist, album=album, track=track, query=query)
+    apple = _find_apple_preview(artist=artist, album=album, track=track, query=query, strict_track=not inferred)
     if apple:
         _cache_set(cache_key, apple)
         return apple
@@ -108,12 +119,20 @@ def pick_apple_preview(
     album: str = "",
     track: str = "",
     query: str = "",
+    strict_track: bool = True,
 ) -> dict[str, Any] | None:
     scored: list[tuple[int, int, dict[str, Any]]] = []
     for index, row in enumerate(results):
         if not isinstance(row, dict):
             continue
-        item = _apple_item(row, artist=artist, album=album, track=track, query=query)
+        item = _apple_item(
+            row,
+            artist=artist,
+            album=album,
+            track=track,
+            query=query,
+            strict_track=strict_track,
+        )
         if not item:
             continue
         scored.append((_apple_score(row, artist, album, track, query), -index, item))
@@ -157,7 +176,13 @@ def rank_preview_items(
     return [item for _score_value, _index, item in scored]
 
 
-def _find_apple_preview(artist: str, album: str, track: str, query: str) -> dict[str, Any] | None:
+def _find_apple_preview(
+    artist: str,
+    album: str,
+    track: str,
+    query: str,
+    strict_track: bool = True,
+) -> dict[str, Any] | None:
     last_error = ""
     for country in ITUNES_COUNTRIES:
         try:
@@ -165,7 +190,14 @@ def _find_apple_preview(artist: str, album: str, track: str, query: str) -> dict
         except PreviewError as exc:
             last_error = str(exc)
             continue
-        picked = pick_apple_preview(results, artist=artist, album=album, track=track, query=query)
+        picked = pick_apple_preview(
+            results,
+            artist=artist,
+            album=album,
+            track=track,
+            query=query,
+            strict_track=strict_track,
+        )
         if picked:
             picked["query"] = query
             picked["country"] = country.lower()
@@ -234,6 +266,7 @@ def _apple_item(
     album: str,
     track: str,
     query: str,
+    strict_track: bool = True,
 ) -> dict[str, Any] | None:
     if str(row.get("kind") or "") not in {"", "song"}:
         return None
@@ -247,8 +280,12 @@ def _apple_item(
     wanted = f"{artist} {track} {album} {query}"
     if BAD_TITLE_RE.search(blob) and not BAD_TITLE_RE.search(wanted):
         return None
-    if not _track_matches(track, found_track):
-        return None
+    if strict_track:
+        if track and not _track_matches(track, found_track):
+            return None
+    elif album and not _album_matches(album, found_album, found_track):
+        if not track or (not _track_matches(track, found_track) and not _title_overlaps(track, found_track)):
+            return None
     if artist and not _artist_matches(artist, found_artist):
         return None
     collection_id = str(row.get("collectionId") or "").strip()
@@ -313,6 +350,28 @@ def _apple_score(row: dict[str, Any], artist: str, album: str, track: str, query
     if str(row.get("collectionExplicitness") or "") == "cleaned":
         score -= 1
     return score
+
+
+def _album_matches(wanted: str, found_album: str, found_track: str = "") -> bool:
+    wanted_n = _normalize_preview(wanted)
+    album_n = _normalize_preview(found_album)
+    track_n = _normalize_preview(found_track)
+    if not wanted_n:
+        return False
+    if album_n and (wanted_n == album_n or wanted_n in album_n or album_n in wanted_n):
+        return True
+    if track_n and (wanted_n == track_n or wanted_n in track_n or track_n in wanted_n):
+        return True
+    return _title_overlaps(wanted, found_album) or _title_overlaps(wanted, found_track)
+
+
+def _title_overlaps(wanted: str, found: str) -> bool:
+    wanted_tokens = [token for token in _normalize_preview(wanted).split() if len(token) >= 3]
+    found_tokens = set(_normalize_preview(found).split())
+    if not wanted_tokens or not found_tokens:
+        return False
+    hits = sum(1 for token in wanted_tokens if token in found_tokens)
+    return hits >= max(1, min(2, len(wanted_tokens)))
 
 
 def _track_matches(wanted: str, found: str) -> bool:

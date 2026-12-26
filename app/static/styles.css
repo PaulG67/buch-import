@@ -354,7 +354,6 @@ body.media-music .cover-preview { width: 220px; max-height: 220px; }
 }
 .preview-apple-meta { margin: 0 0 .35rem; font-weight: 650; }
 .preview-audio { display: block; width: 100%; margin-top: .55rem; }
-.preview-track-label { display: grid; gap: .3rem; font-weight: 600; margin-top: .6rem; }
 @media (max-width: 640px) {
   .preview-apple { grid-template-columns: 72px 1fr; }
   .preview-artwork { width: 72px; height: 72px; }

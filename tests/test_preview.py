@@ -1,5 +1,5 @@
 from app.main import create_app
-from app.preview import parse_search_results, pick_apple_preview, preview_query, rank_preview_items
+from app.preview import parse_search_results, pick_apple_preview, preview_query, rank_preview_items, resolve_preview_target
 
 
 SEARCH_HTML = """
@@ -152,11 +152,72 @@ def test_music_preview_api(tmp_path, monkeypatch):
     assert "itunes.apple.com" in data["preview_url"]
 
 
-def test_music_preview_requires_track(tmp_path, monkeypatch):
+def test_resolve_preview_target_uses_album_when_track_missing():
+    artist, album, track, inferred = resolve_preview_target(
+        "Nina Sofie - Wellerman Sea Shanty (TikTok Classics Version)",
+        "Nina Sofie",
+        "Wellerman Sea Shanty (TikTok Classics Version)",
+        "",
+    )
+    assert artist == "Nina Sofie"
+    assert "Wellerman" in album
+    assert "Wellerman" in track
+    assert inferred is True
+    _artist, _album, song, inferred_song = resolve_preview_target("", "Taylor Swift", "", "Patient Zero")
+    assert song == "Patient Zero"
+    assert inferred_song is False
+
+
+def test_pick_apple_preview_from_album_title():
+    picked = pick_apple_preview(
+        [
+            {
+                "kind": "song",
+                "artistName": "Conrad Oleak, Nina Sofie",
+                "collectionName": "Wellerman Sea Shanty (TikTok Classics Version) - Single",
+                "trackName": "Wellerman Sea Shanty (TikTok Classics Version)",
+                "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/wellerman.m4a",
+                "collectionId": 1636671911,
+                "trackId": 1636671914,
+                "country": "CHE",
+                "trackViewUrl": "https://music.apple.com/ch/album/wellerman-sea-shanty-tiktok-classics-version/1636671911?i=1636671914",
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/wellerman/100x100bb.jpg",
+            }
+        ],
+        artist="Nina Sofie",
+        album="Wellerman Sea Shanty (TikTok Classics Version)",
+        track="Wellerman Sea Shanty (TikTok Classics Version)",
+        query="Nina Sofie Wellerman Sea Shanty (TikTok Classics Version)",
+        strict_track=False,
+    )
+    assert picked is not None
+    assert "Wellerman" in picked["title"]
+    assert "Nina Sofie" in picked["artist"]
+
+
+def test_music_preview_uses_album_when_track_missing(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     app = create_app()
     client = app.test_client()
     client.post("/setup", data={"username": "admin", "password": "geheim123", "display_name": "Admin"})
-    response = client.get("/api/music/preview?artist=Taylor+Swift&album=The+Life+of+a+Showgirl")
-    assert response.status_code == 400
-    assert "Liedtitel" in response.get_json()["error"]
+    monkeypatch.setattr(
+        "app.main.find_music_preview",
+        lambda **kwargs: {
+            "source": "apple",
+            "query": "Nina Sofie Wellerman Sea Shanty",
+            "title": "Wellerman Sea Shanty (TikTok Classics Version)",
+            "artist": "Nina Sofie",
+            "album": kwargs.get("album") or "",
+            "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/wellerman.m4a",
+            "embed": "https://embed.music.apple.com/ch/album/1636671911?i=1636671914",
+            "url": "https://music.apple.com/ch/album/wellerman/1636671911?i=1636671914",
+            "items": [],
+        },
+    )
+    response = client.get(
+        "/api/music/preview?artist=Nina+Sofie&album=Wellerman+Sea+Shanty+(TikTok+Classics+Version)"
+    )
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["source"] == "apple"
+    assert "Wellerman" in data["title"]

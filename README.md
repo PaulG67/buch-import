@@ -111,7 +111,7 @@ Unter **Suche** bei Musik:
 - die freie Suche darf Lied und Interpret in beliebiger Reihenfolge und unvollständig enthalten, zum Beispiel `patient zero taylor`
 - Füllwörter wie `von` und kleine Tippfehler im Liedtitel stören die Albumsuche nicht, wenn der Interpret mitangegeben ist
 - Format und SABnzbd-Kategorie wählen
-- Mit **Vorschau** die offizielle 30-Sekunden-Vorschau des gewählten Liedes von Apple Music anhören, bevor du lädst. Die App sucht den Titel über die iTunes-Suche, zeigt Interpret und Lied und bindet die Apple-Music-Vorschau ein. Fehlt der Liedtitel, kannst du ihn im Dialog eintragen. Nur wenn Apple Music nichts Passendes liefert, folgt als Ersatz eine YouTube-Vorschau
+- Mit **Vorschau** die offizielle 30-Sekunden-Vorschau des gewählten Titels von Apple Music anhören, bevor du lädst. Interpret, Lied und Album kommen vom Treffer oder aus der Suche, der Dialog fragt nicht nach. Die App sucht den Titel über die iTunes-Suche, zeigt Interpret und Lied und bindet die Apple-Music-Vorschau ein. Nur wenn Apple Music nichts Passendes liefert, folgt als Ersatz eine YouTube-Vorschau
 - Mit **Playlist** oder in den Details mit **Zu Navidrome-Playlist** nur das gewählte Lied zu einer vorhandenen Navidrome-Playlist hinzufügen oder eine neue Playlist anlegen. Jede Playlist-Zeile ist klickbar, der Radiobutton steht direkt neben dem Namen, die gewählte Zeile ist hervorgehoben
 - Mit **Für Download merken** die Playlist für dieses Lied in der Übersicht behalten. Beim Senden an SABnzbd siehst du die gewählte Playlist im Dialog, in der Trefferliste und danach im Verlauf
 - Ein oder mehrere Titel markieren und an SABnzbd übergeben

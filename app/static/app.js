@@ -967,12 +967,13 @@ function closeMusicPreview() {
 }
 
 function previewItem(item) {
+  const album = String((item && item.album) || "").trim();
   const track = chosenTrack(item) || String((item && item.track) || "").trim();
   return {
     ...item,
     track,
     artist: (item && (item.artist || item.author)) || "",
-    album: (item && item.album) || "",
+    album,
     title: (item && item.title) || "",
   };
 }
@@ -1347,40 +1348,6 @@ function previewEmbedUrl(embed) {
   }
 }
 
-function previewTrackPrompt(modal, item) {
-  modal.querySelector(".modal-card").innerHTML = `
-    <div class="modal-head">
-      <h2 id="preview-title">Vorschau</h2>
-      <button type="button" class="ghost modal-close">Schliessen</button>
-    </div>
-    <p class="hint">Für die Vorschau braucht es den Liedtitel. Es wird nur dieses eine Lied angespielt, nicht das ganze Album.</p>
-    <label class="preview-track-label">Lied
-      <input id="preview-track-input" type="search" value="${escapeHtml(item.track || "")}" placeholder="Titel des Liedes" />
-    </label>
-    <div class="actions" style="margin-top:.8rem">
-      <button type="button" class="primary" id="preview-track-start">Vorschau starten</button>
-    </div>
-  `;
-  modal.querySelector(".modal-close").onclick = closeMusicPreview;
-  const input = document.getElementById("preview-track-input");
-  const start = document.getElementById("preview-track-start");
-  const run = () => {
-    const track = (input && input.value.trim()) || "";
-    if (!track) {
-      flash("Bitte den Liedtitel eintragen.");
-      return;
-    }
-    openMusicPreview({ ...item, track });
-  };
-  if (start) start.onclick = run;
-  if (input) {
-    input.focus();
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") run();
-    });
-  }
-}
-
 async function openMusicPreview(item) {
   const preview = previewItem(item || {});
   closeBookDetails();
@@ -1409,10 +1376,6 @@ async function openMusicPreview(item) {
     }
   };
   document.addEventListener("keydown", onKey);
-  if (!preview.track) {
-    previewTrackPrompt(modal, preview);
-    return;
-  }
   const params = new URLSearchParams();
   if (preview.title) params.set("title", preview.title);
   if (preview.artist) params.set("artist", preview.artist);

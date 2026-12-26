@@ -453,7 +453,7 @@ def test_navidrome_settings_hide_password(tmp_path, monkeypatch):
     assert meta["settings"]["navidrome_password"] == ""
     health = client.get("/health").get_json()
     assert health["navidrome"] is True
-    assert health["version"] == "1.4.9"
+    assert health["version"] == "1.4.10"
 
 
 def test_navidrome_playlist_adds_only_chosen_song(tmp_path, monkeypatch):
