@@ -554,7 +554,7 @@ def test_navidrome_settings_hide_password(tmp_path, monkeypatch):
     assert meta["settings"]["navidrome_password"] == ""
     health = client.get("/health").get_json()
     assert health["navidrome"] is True
-    assert health["version"] == "1.4.13"
+    assert health["version"] == "1.4.14"
 
 
 def test_navidrome_playlist_adds_only_chosen_song(tmp_path, monkeypatch):
@@ -668,6 +668,8 @@ def test_playlist_ui_keeps_choice_visible(tmp_path, monkeypatch):
     assert "Für Download merken" in js
     assert "An SABnzbd senden" in js
     assert "Playlist danach:" in js
+    assert "wurde an SABnzbd gesendet und wird heruntergeladen" in js
+    assert "preview-grab-status" in js
     assert "playlist-tag" in js
     assert 'class="checkline"' not in js.split("playlist-list")[1][:800]
 

@@ -1171,26 +1171,28 @@ async function finishGrab(items) {
   let force = false;
   const warning = knownGrabMessage(items);
   if (warning) {
-    if (!window.confirm(warning)) return;
+    if (!window.confirm(warning)) return { ok: false, cancelled: true };
     force = true;
   }
   try {
-    await sendGrab(items, force);
+    const result = await sendGrab(items, force);
+    return { ok: true, result, message: grabSuccessMessage(result, items) };
   } catch (error) {
     if (error.status === 409 && error.data && error.data.confirm) {
       const titles = (error.data.already || []).map((item) => `• ${item.title || "Titel"}`).join("\n");
       if (window.confirm(`Diese Titel wurden schon an SABnzbd übergeben:\n\n${titles}\n\nTrotzdem erneut senden?`)) {
         try {
-          await sendGrab(items, true);
-          return;
+          const result = await sendGrab(items, true);
+          return { ok: true, result, message: grabSuccessMessage(result, items) };
         } catch (retryError) {
           flash(retryError.message);
-          return;
+          return { ok: false, message: retryError.message };
         }
       }
-      return;
+      return { ok: false, cancelled: true };
     }
     flash(error.message);
+    return { ok: false, message: error.message };
   }
 }
 
@@ -1468,6 +1470,15 @@ async function openPreviewSongDownload(modal, song) {
   }
 }
 
+function setPreviewGrabStatus(panel, message, ok = false, busy = false) {
+  const status = panel && panel.querySelector("#preview-grab-status");
+  if (!status) return;
+  status.textContent = message || "";
+  status.classList.toggle("hidden", !message);
+  status.classList.toggle("ok", Boolean(ok));
+  status.classList.toggle("busy", Boolean(busy));
+}
+
 function renderPreviewSongDownload(modal, song, data, playlists) {
   const panel = modal.querySelector("#preview-download-panel");
   if (!panel) return;
@@ -1508,6 +1519,7 @@ function renderPreviewSongDownload(modal, song, data, playlists) {
         <button type="button" class="primary" id="preview-song-grab">An SABnzbd</button>
         <button type="button" id="preview-song-nzb">NZB speichern</button>
       </div>
+      <p id="preview-grab-status" class="preview-grab-status hidden" role="status"></p>
     ` : ""}
   `;
   const syncRelease = () => {
@@ -1534,12 +1546,33 @@ function renderPreviewSongDownload(modal, song, data, playlists) {
     grab.onclick = async () => {
       const chosen = chosenItem();
       if (!chosen) {
-        flash("Bitte zuerst eine Veröffentlichung wählen.");
+        setPreviewGrabStatus(panel, "Bitte zuerst eine Veröffentlichung wählen.", false);
         return;
       }
       const choice = navidromeReady() ? readPlaylistChoice(panel) : null;
       if (choice) rememberPlaylist(chosen, choice);
-      await finishGrab([chosen]);
+      grab.disabled = true;
+      setPreviewGrabStatus(panel, `Sende «${song.track}» an SABnzbd…`, false, true);
+      const outcome = await finishGrab([chosen]);
+      if (!document.getElementById("preview-modal")) return;
+      if (outcome && outcome.ok) {
+        const playlist = playlistChoice(chosen);
+        const extra = playlist && playlist.name ? ` Playlist danach: ${playlist.name}.` : "";
+        setPreviewGrabStatus(
+          panel,
+          `«${song.track}» wurde an SABnzbd gesendet und wird heruntergeladen.${extra}`,
+          true
+        );
+        const nzb = panel.querySelector("#preview-song-nzb");
+        if (nzb) nzb.disabled = true;
+        return;
+      }
+      grab.disabled = false;
+      if (outcome && outcome.cancelled) {
+        setPreviewGrabStatus(panel, "", false);
+        return;
+      }
+      setPreviewGrabStatus(panel, (outcome && outcome.message) || "Senden an SABnzbd fehlgeschlagen.", false);
     };
   }
   const nzb = panel.querySelector("#preview-song-nzb");

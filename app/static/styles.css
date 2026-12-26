@@ -415,6 +415,17 @@ body.media-music .cover-preview { width: 220px; max-height: 220px; }
 .preview-release input { margin: .2rem 0 0; accent-color: var(--accent); }
 .preview-release strong { display: block; }
 .preview-release span { color: var(--muted); font-size: .82rem; font-weight: 600; }
+.preview-grab-status {
+  margin: 0;
+  padding: .7rem .9rem;
+  border-radius: 14px;
+  background: #fdecec;
+  color: var(--danger);
+  border: 1px solid #f0c2c2;
+  font-weight: 650;
+}
+.preview-grab-status.ok { background: #e8f6ee; color: var(--ok); border-color: #b7e0c6; }
+.preview-grab-status.busy { background: #f4f7fa; color: var(--ink); border-color: var(--line); }
 @media (max-width: 640px) {
   .preview-apple { grid-template-columns: 72px 1fr; }
   .preview-artwork { width: 72px; height: 72px; }
