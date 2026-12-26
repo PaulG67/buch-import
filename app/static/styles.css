@@ -267,6 +267,13 @@ body.media-music .cover-preview { width: 220px; max-height: 220px; }
   padding: 1rem 1.1rem 1.2rem;
 }
 .preview-card { width: min(860px, 100%); }
+.playlist-card { width: min(560px, 100%); }
+.playlist-form { display: grid; gap: .7rem; }
+.playlist-form label { display: grid; gap: .3rem; font-weight: 600; }
+.playlist-choice { border: 1px solid var(--line); border-radius: 12px; padding: .7rem .8rem; margin: 0; }
+.playlist-choice legend { padding: 0 .3rem; font-weight: 650; }
+.playlist-list { display: grid; gap: .35rem; max-height: 220px; overflow: auto; }
+.playlist-list .checkline { font-weight: 600; }
 .preview-frame {
   display: block;
   width: 100%;

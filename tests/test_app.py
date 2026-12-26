@@ -423,3 +423,129 @@ def test_music_album_fallback_uses_main_artist(tmp_path, monkeypatch):
     assert data["items"][0]["album"] == "Booombastic"
     assert data["items"][0]["contains_track"] == "Puttin' On the Ritz (Electro Swing Mix)"
     assert all(item["artist"] != "Shaggy" for item in data["items"])
+
+
+def test_navidrome_settings_hide_password(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    saved = client.post(
+        "/api/settings",
+        json={
+            "indexer_preset": "treasure-maps",
+            "navidrome_url": "http://192.168.1.20:4533",
+            "navidrome_user": "paul",
+            "navidrome_password": "navidrome-secret",
+        },
+    )
+    assert saved.status_code == 200
+    data = saved.get_json()
+    assert data["navidrome_url"] == "http://192.168.1.20:4533"
+    assert data["navidrome_user"] == "paul"
+    assert data["navidrome_password"] == ""
+    assert data["navidrome_password_set"] is True
+    assert data["navidrome_configured"] is True
+    stored = Path(tmp_path / "settings.json").read_text(encoding="utf-8")
+    assert "navidrome-secret" in stored
+    meta = client.get("/api/meta").get_json()
+    assert meta["navidrome_ok"] is True
+    assert meta["settings"]["navidrome_password"] == ""
+    health = client.get("/health").get_json()
+    assert health["navidrome"] is True
+    assert health["version"] == "1.4.7"
+
+
+def test_navidrome_playlist_adds_only_chosen_song(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    missing = client.get("/api/navidrome/playlists")
+    assert missing.status_code == 400
+    assert "Einstellungen" in missing.get_json()["error"]
+
+    client.post(
+        "/api/settings",
+        json={
+            "indexer_preset": "treasure-maps",
+            "navidrome_url": "http://192.168.1.20:4533",
+            "navidrome_user": "paul",
+            "navidrome_password": "navidrome-secret",
+        },
+    )
+
+    monkeypatch.setattr(
+        "app.main.get_playlists",
+        lambda *_args, **_kwargs: [{"id": "pl-1", "name": "Favoriten", "song_count": 3, "owner": "paul"}],
+    )
+    listed = client.get("/api/navidrome/playlists")
+    assert listed.status_code == 200
+    assert listed.get_json()["items"][0]["name"] == "Favoriten"
+
+    seen = {}
+
+    def fake_add(url, user, password, **kwargs):
+        seen.update(kwargs)
+        seen["url"] = url
+        seen["user"] = user
+        seen["password"] = password
+        return {
+            "ok": True,
+            "created": False,
+            "playlist_id": kwargs.get("playlist_id"),
+            "playlist_name": "Favoriten",
+            "song": {"id": "song-1", "title": kwargs.get("title"), "artist": kwargs.get("artist"), "album": kwargs.get("album")},
+        }
+
+    monkeypatch.setattr("app.main.add_song_to_playlist", fake_add)
+    added = client.post(
+        "/api/navidrome/playlist",
+        json={
+            "track": "One More Time",
+            "artist": "Daft Punk",
+            "album": "Discovery",
+            "playlist_id": "pl-1",
+        },
+    )
+    assert added.status_code == 200
+    payload = added.get_json()
+    assert payload["song"]["title"] == "One More Time"
+    assert seen["title"] == "One More Time"
+    assert seen["album"] == "Discovery"
+    assert seen["playlist_id"] == "pl-1"
+    assert "navidrome-secret" not in added.get_data(as_text=True)
+
+
+def test_navidrome_missing_song_returns_german_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    client.post(
+        "/api/settings",
+        json={
+            "indexer_preset": "treasure-maps",
+            "navidrome_url": "http://192.168.1.20:4533",
+            "navidrome_user": "paul",
+            "navidrome_password": "navidrome-secret",
+        },
+    )
+
+    def fake_add(*_args, **_kwargs):
+        from app.navidrome import NavidromeError
+
+        raise NavidromeError(
+            "«One More Time» ist in der Navidrome-Bibliothek nicht vorhanden. "
+            "Zuerst herunterladen und in Navidrome einlesen, danach das Lied zur Playlist hinzufügen."
+        )
+
+    monkeypatch.setattr("app.main.add_song_to_playlist", fake_add)
+    response = client.post(
+        "/api/navidrome/playlist",
+        json={"track": "One More Time", "artist": "Daft Punk", "album": "Discovery", "playlist_id": "pl-1"},
+    )
+    assert response.status_code == 400
+    error = response.get_json()["error"]
+    assert "nicht vorhanden" in error
+    assert "Album" not in error or "Lied" in error

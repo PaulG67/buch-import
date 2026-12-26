@@ -9,7 +9,7 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/PaulG67/buch-import/issues</Support>
   <Project>https://github.com/PaulG67/buch-import</Project>
-  <Overview>Buecher und Musik vom Usenet-Indexer suchen und NZB-Dateien an SABnzbd uebergeben. Buecher und Musik sind getrennt. Musik laesst sich nach Lied, Interpret, Album, Stil und Aktualitaet suchen. Treasure Maps ist voreingestellt. Bereits uebergebene Titel merkt sich die App und weist beim erneuten Senden darauf hin. Benutzerverwaltung mit Passwort und Pocket ID / OIDC.&#13;
+  <Overview>Buecher und Musik vom Usenet-Indexer suchen und NZB-Dateien an SABnzbd uebergeben. Buecher und Musik sind getrennt. Musik laesst sich nach Lied, Interpret, Album, Stil und Aktualitaet suchen. Ein gewaehltes Lied laesst sich zu einer Navidrome-Playlist hinzufuegen. Treasure Maps ist voreingestellt. Bereits uebergebene Titel merkt sich die App und weist beim erneuten Senden darauf hin. Benutzerverwaltung mit Passwort und Pocket ID / OIDC.&#13;
 &#13;
 SETUP: bash &lt;(curl -fsSL https://raw.githubusercontent.com/PaulG67/buch-import/main/unraid/install-template.sh)&#13;
 Danach Docker - Container hinzufuegen - Template buch-import.&#13;
@@ -32,6 +32,9 @@ Updates: Docker - buch-import - Force Update. Neue Felder nur mit Edit - Apply. 
   <Config Name="Indexer API-Key" Target="INDEXER_API_KEY" Default="" Mode="" Description="Optional. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="SABnzbd URL" Target="SABNZBD_URL" Default="" Mode="" Description="Optional, z. B. http://192.168.1.10:8080. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SABnzbd API-Key" Target="SABNZBD_API_KEY" Default="" Mode="" Description="Optional. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="Navidrome URL" Target="NAVIDROME_URL" Default="" Mode="" Description="Optional, z. B. http://192.168.1.10:4533. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Navidrome Benutzer" Target="NAVIDROME_USER" Default="" Mode="" Description="Optional. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Navidrome Passwort" Target="NAVIDROME_PASSWORD" Default="" Mode="" Description="Optional. Kann auch in der Web-UI gesetzt werden." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
   <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User-ID (Unraid nobody = 99)" Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
   <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group-ID (Unraid users = 100)" Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
   <Config Name="TZ" Target="TZ" Default="Europe/Zurich" Mode="" Description="Zeitzone" Type="Variable" Display="advanced" Required="false" Mask="false">Europe/Zurich</Config>

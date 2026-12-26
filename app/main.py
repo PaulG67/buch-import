@@ -69,6 +69,12 @@ from app.newznab import (
     search_books,
     search_music,
 )
+from app.navidrome import (
+    NavidromeError,
+    add_song_to_playlist,
+    get_playlists,
+    ping as navidrome_ping,
+)
 from app.sabnzbd import SabnzbdError, add_nzbs, categories as sab_categories, ping as sab_ping, zip_nzbs
 from app.version import APP_VERSION
 
@@ -110,6 +116,9 @@ def create_app() -> Flask:
             "version": APP_VERSION,
             "indexer": bool(settings.get("indexer_url") and settings.get("indexer_api_key")),
             "sabnzbd": bool(settings.get("sabnzbd_url") and settings.get("sabnzbd_api_key")),
+            "navidrome": bool(
+                settings.get("navidrome_url") and settings.get("navidrome_user") and settings.get("navidrome_password")
+            ),
         }
 
     @app.get("/")
@@ -377,6 +386,54 @@ def create_app() -> Flask:
             return jsonify({"error": str(exc)}), 400
         return jsonify(result)
 
+    @app.post("/api/navidrome/test")
+    def test_navidrome():
+        settings = _settings_from_request()
+        try:
+            result = navidrome_ping(
+                settings.get("navidrome_url") or "",
+                settings.get("navidrome_user") or "",
+                settings.get("navidrome_password") or "",
+            )
+        except NavidromeError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(result)
+
+    @app.get("/api/navidrome/playlists")
+    def navidrome_playlists():
+        settings = load_settings()
+        try:
+            _require_navidrome(settings)
+            items = get_playlists(
+                settings.get("navidrome_url") or "",
+                settings.get("navidrome_user") or "",
+                settings.get("navidrome_password") or "",
+            )
+        except NavidromeError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify({"items": items})
+
+    @app.post("/api/navidrome/playlist")
+    def navidrome_add_song():
+        payload = request.get_json(silent=True) or {}
+        settings = load_settings()
+        title = str(payload.get("track") or payload.get("title") or "").strip()
+        try:
+            _require_navidrome(settings)
+            result = add_song_to_playlist(
+                settings.get("navidrome_url") or "",
+                settings.get("navidrome_user") or "",
+                settings.get("navidrome_password") or "",
+                title=title,
+                artist=str(payload.get("artist") or "").strip(),
+                album=str(payload.get("album") or "").strip(),
+                playlist_id=str(payload.get("playlist_id") or "").strip(),
+                playlist_name=str(payload.get("playlist_name") or "").strip(),
+            )
+        except NavidromeError as exc:
+            return jsonify({"error": str(exc)}), 400
+        return jsonify(result)
+
     @app.get("/api/meta")
     def meta():
         settings = load_settings()
@@ -389,6 +446,7 @@ def create_app() -> Flask:
             "categories": [],
             "indexer_ok": False,
             "sabnzbd_ok": False,
+            "navidrome_ok": False,
             "music_ok": False,
             "genres": [
                 "Rock", "Pop", "Hip-Hop", "Electronic", "Dance", "Jazz", "Klassik",
@@ -412,6 +470,9 @@ def create_app() -> Flask:
                 payload["sabnzbd_ok"] = True
             except SabnzbdError as exc:
                 payload["sabnzbd_error"] = str(exc)
+        payload["navidrome_ok"] = bool(
+            settings.get("navidrome_url") and settings.get("navidrome_user") and settings.get("navidrome_password")
+        )
         return jsonify(payload)
 
     @app.get("/api/books")
@@ -873,6 +934,11 @@ def _next_cover_url(
     return ""
 
 
+def _require_navidrome(settings: dict) -> None:
+    if not (settings.get("navidrome_url") and settings.get("navidrome_user") and settings.get("navidrome_password")):
+        raise NavidromeError("Bitte zuerst Navidrome in den Einstellungen hinterlegen.")
+
+
 def _caps(settings: dict) -> dict:
     key = f"{settings.get('indexer_url')}|{settings.get('indexer_api_key')}"
     cached = _CAPS_CACHE.get(key)
@@ -886,7 +952,7 @@ def _caps(settings: dict) -> dict:
 def _settings_from_request() -> dict:
     payload = request.get_json(silent=True) or {}
     settings = load_settings()
-    for key in ("indexer_preset", "indexer_url", "sabnzbd_url"):
+    for key in ("indexer_preset", "indexer_url", "sabnzbd_url", "navidrome_url", "navidrome_user"):
         if payload.get(key):
             settings[key] = payload[key]
     for key in SECRET_KEYS:
@@ -961,8 +1027,12 @@ def _limited_settings(settings: dict) -> dict:
         "oidc_issuer",
         "indexer_url",
         "sabnzbd_url",
+        "navidrome_url",
+        "navidrome_user",
+        "navidrome_password",
     ):
         data[key] = ""
+    data["navidrome_password_set"] = False
     return data
 
 

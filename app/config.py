@@ -39,9 +39,12 @@ DEFAULTS: dict[str, Any] = {
     "oidc_client_id": "",
     "oidc_client_secret": "",
     "public_url": "",
+    "navidrome_url": "",
+    "navidrome_user": "",
+    "navidrome_password": "",
 }
 
-SECRET_KEYS = ("indexer_api_key", "sabnzbd_api_key", "oidc_client_secret")
+SECRET_KEYS = ("indexer_api_key", "sabnzbd_api_key", "oidc_client_secret", "navidrome_password")
 
 
 def config_dir() -> Path:
@@ -93,6 +96,8 @@ def load_settings() -> dict[str, Any]:
     settings["oidc_enabled"] = bool(settings.get("oidc_enabled"))
     settings["oidc_issuer"] = normalize_url(str(settings.get("oidc_issuer") or ""))
     settings["public_url"] = normalize_url(str(settings.get("public_url") or ""))
+    settings["navidrome_url"] = normalize_url(str(settings.get("navidrome_url") or ""))
+    settings["navidrome_user"] = str(settings.get("navidrome_user") or "").strip()
     preset_ids = {item["id"] for item in INDEXER_PRESETS}
     if settings.get("indexer_preset") not in preset_ids:
         settings["indexer_preset"] = "custom"
@@ -110,6 +115,9 @@ def _apply_env_defaults(settings: dict[str, Any], stored: dict[str, Any]) -> Non
         "SABNZBD_URL": "sabnzbd_url",
         "SABNZBD_API_KEY": "sabnzbd_api_key",
         "SABNZBD_CATEGORY": "sabnzbd_category",
+        "NAVIDROME_URL": "navidrome_url",
+        "NAVIDROME_USER": "navidrome_user",
+        "NAVIDROME_PASSWORD": "navidrome_password",
     }
     for env_name, key in mapping.items():
         value = (os.environ.get(env_name) or "").strip()
@@ -131,6 +139,8 @@ def save_settings(payload: dict[str, Any]) -> dict[str, Any]:
     current["sabnzbd_url"] = normalize_url(str(current.get("sabnzbd_url") or ""))
     current["sabnzbd_category"] = str(current.get("sabnzbd_category") or "").strip()
     current["sabnzbd_music_category"] = str(current.get("sabnzbd_music_category") or "").strip()
+    current["navidrome_url"] = normalize_url(str(current.get("navidrome_url") or ""))
+    current["navidrome_user"] = str(current.get("navidrome_user") or "").strip()
     current["page_size"] = _clamp_int(current.get("page_size"), 10, 100, 50)
     current["hide_grabbed"] = bool(current.get("hide_grabbed"))
     current["oidc_enabled"] = bool(current.get("oidc_enabled"))
@@ -163,6 +173,11 @@ def public_settings(settings: dict[str, Any] | None = None) -> dict[str, Any]:
     data["sabnzbd_api_key"] = ""
     data["oidc_client_secret_set"] = bool(data.get("oidc_client_secret"))
     data["oidc_client_secret"] = ""
+    data["navidrome_password_set"] = bool(data.get("navidrome_password"))
+    data["navidrome_password"] = ""
+    data["navidrome_configured"] = bool(
+        data.get("navidrome_url") and data.get("navidrome_user") and data.get("navidrome_password_set")
+    )
     data["presets"] = INDEXER_PRESETS
     return data
 

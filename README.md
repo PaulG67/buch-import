@@ -1,6 +1,6 @@
 # Buch-Import
 
-Bücher und Musik von einem Usenet-Indexer suchen und die NZB-Dateien an SABnzbd übergeben.
+Bücher und Musik von einem Usenet-Indexer suchen und die NZB-Dateien an SABnzbd übergeben. Ein gewähltes Lied lässt sich zusätzlich zu einer vorhandenen Navidrome-Playlist hinzufügen.
 
 In der Seitenleiste, auf dem Handy in der Leiste unten, wechselst du zwischen **Bücher**, **Musik**, **Verlauf** und **Einstellungen**. Die beiden Medienbereiche bleiben getrennt: eigene Listen, eigene Suche und eigene SABnzbd-Kategorien.
 
@@ -76,6 +76,7 @@ In der Web-UI unter **Einstellungen**:
 - API-Key des Indexers
 - SABnzbd-URL und API-Key
 - Kategorie für Bücher und Kategorie für Musik
+- Navidrome-URL, Benutzername und Passwort
 - Standardsprache, zum Beispiel Deutsch
 
 **Bücher** oder **Musik** wählen, danach **Aktuell** oder **Suche**.
@@ -111,7 +112,10 @@ Unter **Suche** bei Musik:
 - Füllwörter wie `von` und kleine Tippfehler im Liedtitel stören die Albumsuche nicht, wenn der Interpret mitangegeben ist
 - Format und SABnzbd-Kategorie wählen
 - Mit **Vorschau** ein passendes YouTube-Video suchen und anhören, bevor du lädst
+- Mit **Playlist** oder in den Details mit **Zu Navidrome-Playlist** nur das gewählte Lied zu einer vorhandenen Navidrome-Playlist hinzufügen oder eine neue Playlist anlegen
 - Ein oder mehrere Titel markieren und an SABnzbd übergeben
+
+Navidrome muss in den Einstellungen mit URL, Benutzername und Passwort hinterlegt sein. Die App spricht die Subsonic-API von Navidrome an. Hinzugefügt wird immer nur das eine Lied, nie das ganze Album. Das Lied muss schon in der Navidrome-Bibliothek sein. Fehlt es dort, erscheint ein Hinweis. Nach einem Download kann dasselbe Lied später erneut zur Playlist hinzugefügt werden, sobald Navidrome es eingelesen hat. Wenn ein Suchtreffer ein Album ist, trägst du im Dialog den Liedtitel ein oder übernimmst das gesuchte Lied.
 
 Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN, bei Magazinen, Zeitungen und Comics über den Titel oder bei Musik über MusicBrainz und iTunes sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift, zum Comic oder zur Musik.
 
@@ -129,5 +133,8 @@ Die App lädt nur NZB-Dateien und übergibt sie an SABnzbd. Den eigentlichen Dow
 | `INDEXER_API_KEY` | Optional, Startwert für den Indexer-Key |
 | `SABNZBD_URL` | Optional, Startwert für SABnzbd |
 | `SABNZBD_API_KEY` | Optional, Startwert für den SABnzbd-Key |
+| `NAVIDROME_URL` | Optional, Startwert für die Navidrome-URL |
+| `NAVIDROME_USER` | Optional, Startwert für den Navidrome-Benutzer |
+| `NAVIDROME_PASSWORD` | Optional, Startwert für das Navidrome-Passwort |
 | `PUID` / `PGID` | Unraid nobody/users = `99`/`100` |
 | `TZ` | Zeitzone, Standard `Europe/Zurich` |

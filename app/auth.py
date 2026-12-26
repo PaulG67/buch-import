@@ -98,4 +98,11 @@ def session_payload() -> dict:
 
 
 def _admin_only(path: str) -> bool:
-    return path.startswith("/api/users") or path.startswith("/api/settings") or path.startswith("/api/indexer") or path.startswith("/api/sabnzbd") or path.startswith("/api/oidc")
+    return (
+        path.startswith("/api/users")
+        or path.startswith("/api/settings")
+        or path.startswith("/api/indexer")
+        or path.startswith("/api/sabnzbd")
+        or path.startswith("/api/oidc")
+        or path.startswith("/api/navidrome/test")
+    )

@@ -131,7 +131,7 @@ function syncChrome() {
     history: ["Verlauf", "Bereits an SABnzbd übergebene Titel"],
     profile: ["Profil", "Eigenes Konto und Passwort"],
     users: ["Benutzer", "Konten anlegen und verwalten"],
-    settings: ["Einstellungen", "Indexer, SABnzbd und Pocket ID"],
+    settings: ["Einstellungen", "Indexer, SABnzbd, Navidrome und Pocket ID"],
   };
   const copy = titles[section] || titles.books;
   if (pageTitle) pageTitle.textContent = copy[0];
@@ -705,6 +705,7 @@ function renderBookRows() {
         </div>
         <div class="book-actions">
           ${isMusic() ? `<button type="button" class="preview-one">Vorschau</button>` : ""}
+          ${isMusic() ? `<button type="button" class="playlist-one">Playlist</button>` : ""}
           <button type="button" class="primary grab-one">An SABnzbd</button>
           <button type="button" class="nzb-one">NZB</button>
         </div>
@@ -729,6 +730,8 @@ function bindBookEvents() {
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
     const previewBtn = row.querySelector(".preview-one");
     if (previewBtn && item) previewBtn.onclick = () => openMusicPreview(item);
+    const playlistBtn = row.querySelector(".playlist-one");
+    if (playlistBtn && item) playlistBtn.onclick = () => openNavidromePlaylist(item);
     const titleBtn = row.querySelector(".book-title");
     if (titleBtn && item) titleBtn.onclick = () => openBookDetails(item, row.querySelector("img.cover"));
     const wrap = row.querySelector(".cover-wrap");
@@ -913,6 +916,151 @@ function closeMusicPreview() {
   if (modal) modal.remove();
 }
 
+function closeNavidromePlaylist() {
+  const modal = document.getElementById("playlist-modal");
+  if (modal) modal.remove();
+}
+
+function chosenTrack(item) {
+  return String(
+    (item && (item.contains_track || item.track))
+    || (state.tab === "music" ? state.musicTrack : "")
+    || ""
+  ).trim();
+}
+
+function navidromeReady() {
+  return Boolean(state.meta && state.meta.navidrome_ok);
+}
+
+async function openNavidromePlaylist(item) {
+  closeBookDetails();
+  closeMusicPreview();
+  closeNavidromePlaylist();
+  const modal = document.createElement("div");
+  modal.id = "playlist-modal";
+  modal.className = "modal";
+  modal.innerHTML = `
+    <div class="modal-card playlist-card" role="dialog" aria-modal="true" aria-labelledby="playlist-title">
+      <div class="modal-head">
+        <h2 id="playlist-title">Zu Navidrome-Playlist</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">Lade Playlists…</p>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) closeNavidromePlaylist();
+  });
+  modal.querySelector(".modal-close").onclick = closeNavidromePlaylist;
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      closeNavidromePlaylist();
+      document.removeEventListener("keydown", onKey);
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  if (!navidromeReady()) {
+    const admin = isAdmin();
+    modal.querySelector(".modal-card").innerHTML = `
+      <div class="modal-head">
+        <h2 id="playlist-title">Zu Navidrome-Playlist</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">${admin
+        ? "Bitte zuerst Navidrome in den Einstellungen hinterlegen: URL, Benutzername und Passwort."
+        : "Navidrome ist noch nicht eingerichtet. Bitte einen Administrator fragen."}</p>
+    `;
+    modal.querySelector(".modal-close").onclick = closeNavidromePlaylist;
+    return;
+  }
+  let playlists = [];
+  try {
+    const data = await api("/api/navidrome/playlists");
+    playlists = data.items || [];
+  } catch (error) {
+    if (!document.getElementById("playlist-modal")) return;
+    modal.querySelector(".modal-card").innerHTML = `
+      <div class="modal-head">
+        <h2 id="playlist-title">Zu Navidrome-Playlist</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">${escapeHtml(error.message)}</p>
+    `;
+    modal.querySelector(".modal-close").onclick = closeNavidromePlaylist;
+    return;
+  }
+  if (!document.getElementById("playlist-modal")) return;
+  const track = chosenTrack(item);
+  const artist = String(item.artist || state.musicArtist || "").trim();
+  const album = String(item.album || "").trim();
+  modal.querySelector(".modal-card").innerHTML = `
+    <div class="modal-head">
+      <h2 id="playlist-title">Zu Navidrome-Playlist</h2>
+      <button type="button" class="ghost modal-close">Schliessen</button>
+    </div>
+    <p class="hint">Es wird nur dieses Lied hinzugefügt, nicht das ganze Album. Das Lied muss schon in der Navidrome-Bibliothek sein.</p>
+    <div class="playlist-form">
+      <label>Lied
+        <input id="playlist-track" type="text" value="${escapeHtml(track)}" placeholder="Titel des Liedes" />
+      </label>
+      <label>Interpret
+        <input id="playlist-artist" type="text" value="${escapeHtml(artist)}" placeholder="Band oder Künstler" />
+      </label>
+      ${album ? `<p class="hint">Album: ${escapeHtml(album)}</p>` : ""}
+      <fieldset class="playlist-choice">
+        <legend>Vorhandene Playlist</legend>
+        ${playlists.length ? `<div class="playlist-list">${playlists.map((entry, index) => `
+          <label class="checkline">
+            <input type="radio" name="playlist-id" value="${escapeHtml(entry.id)}" ${index === 0 && playlists.length === 1 ? "checked" : ""} />
+            <span>${escapeHtml(entry.name)}${entry.song_count ? ` · ${entry.song_count} Lieder` : ""}</span>
+          </label>
+        `).join("")}</div>` : `<p class="hint">Noch keine Playlist in Navidrome. Lege unten eine neue an.</p>`}
+      </fieldset>
+      <label>Neue Playlist
+        <input id="playlist-new" type="text" placeholder="Name der neuen Playlist" />
+      </label>
+    </div>
+    <div class="actions" style="margin-top:.8rem">
+      <button type="button" class="primary" id="playlist-add">Hinzufügen</button>
+    </div>
+  `;
+  modal.querySelector(".modal-close").onclick = closeNavidromePlaylist;
+  document.getElementById("playlist-add").onclick = async () => {
+    const song = document.getElementById("playlist-track").value.trim();
+    const songArtist = document.getElementById("playlist-artist").value.trim();
+    const newName = document.getElementById("playlist-new").value.trim();
+    const chosen = modal.querySelector("input[name=playlist-id]:checked");
+    if (!song) {
+      flash("Bitte den Liedtitel angeben. Es wird nur ein einzelnes Lied hinzugefügt, nicht das ganze Album.");
+      return;
+    }
+    if (!newName && !chosen) {
+      flash("Bitte eine Playlist wählen oder einen neuen Namen eingeben.");
+      return;
+    }
+    try {
+      const result = await api("/api/navidrome/playlist", {
+        method: "POST",
+        body: JSON.stringify({
+          track: song,
+          artist: songArtist,
+          album,
+          playlist_id: newName ? "" : (chosen ? chosen.value : ""),
+          playlist_name: newName,
+        }),
+      });
+      closeNavidromePlaylist();
+      const songLabel = (result.song && result.song.title) || song;
+      const listLabel = result.playlist_name || newName || "Playlist";
+      flash(`«${songLabel}» ist jetzt in «${listLabel}».`, true);
+    } catch (error) {
+      flash(error.message);
+    }
+  };
+}
+
 function previewEmbedUrl(embed) {
   try {
     const url = new URL(embed, window.location.origin);
@@ -1063,7 +1211,7 @@ async function openBookDetails(item, coverImg) {
         ${detailRow("Titel", data.title || item.title)}
         ${music ? "" : detailRow("Name", !data.booktitle && data.name ? data.name : "")}
         ${music ? detailRow("Interpret", data.artist || item.artist || data.author || item.author) : detailRow("Autor", data.author || item.author)}
-        ${music ? detailRow("Lied", data.track || item.track) : ""}
+        ${music ? detailRow("Lied", data.track || item.track || item.contains_track) : ""}
         ${music && item.contains_track ? detailRow("Gesuchtes Lied", `«${item.contains_track}» ist auf diesem Album vorhanden`) : ""}
         ${music ? "" : detailRow("ISBN", data.isbn || item.isbn)}
         ${music ? detailRow("Label", data.label || item.label) : detailRow("Verlag", data.publisher || item.publisher)}
@@ -1083,11 +1231,23 @@ async function openBookDetails(item, coverImg) {
     </div>
     ${description ? `<p class="details-text">${escapeHtml(description)}</p>` : `<p class="hint">Keine weitere Beschreibung gefunden.</p>`}
     ${data.indexer_error ? `<p class="hint">${escapeHtml(data.indexer_error)}</p>` : ""}
-    ${music ? `<div class="actions" style="margin-top:.8rem"><button type="button" class="primary" id="details-preview">Vorschau</button></div>` : ""}
+    ${music ? `<div class="actions" style="margin-top:.8rem"><button type="button" class="primary" id="details-preview">Vorschau</button><button type="button" id="details-playlist">Zu Navidrome-Playlist</button></div>` : ""}
   `;
   modal.querySelector(".modal-close").onclick = closeBookDetails;
   const preview = document.getElementById("details-preview");
   if (preview) preview.onclick = () => openMusicPreview({ ...item, ...data, title: data.title || item.title });
+  const playlist = document.getElementById("details-playlist");
+  if (playlist) {
+    playlist.onclick = () => openNavidromePlaylist({
+      ...item,
+      ...data,
+      title: data.title || item.title,
+      track: data.track || item.track || item.contains_track,
+      contains_track: item.contains_track,
+      artist: data.artist || item.artist,
+      album: data.album || item.album,
+    });
+  }
 }
 
 function bindCoverPreview(wrap) {
@@ -1232,6 +1392,26 @@ function renderSettings() {
         </div>
       </section>
       <section class="card">
+        <h2>Navidrome</h2>
+        <p class="hint">${settings.navidrome_configured
+          ? "Ein gewähltes Lied lässt sich in der Musik-Ansicht zu einer Navidrome-Playlist hinzufügen. Es muss schon in der Navidrome-Bibliothek sein."
+          : "Ohne URL, Benutzername und Passwort kann kein Lied zu einer Navidrome-Playlist hinzugefügt werden."}</p>
+        <div class="row">
+          <label>URL
+            <input id="navidrome-url" type="url" value="${escapeHtml(settings.navidrome_url || "")}" placeholder="http://192.168.1.10:4533" />
+          </label>
+          <label>Benutzername
+            <input id="navidrome-user" type="text" value="${escapeHtml(settings.navidrome_user || "")}" autocomplete="username" />
+          </label>
+          <label>Passwort
+            <input id="navidrome-password" type="password" placeholder="${settings.navidrome_password_set ? "gesetzt" : "Passwort"}" autocomplete="current-password" />
+          </label>
+        </div>
+        <div class="actions" style="margin-top:.8rem">
+          <button type="button" id="test-navidrome">Navidrome testen</button>
+        </div>
+      </section>
+      <section class="card">
         <h2>Pocket ID / OIDC</h2>
         <p class="hint">In Pocket ID eine vertrauliche Anwendung anlegen. Callback: <code>${escapeHtml((settings.public_url || window.location.origin) + "/oidc/callback")}</code></p>
         <div class="row">
@@ -1299,6 +1479,14 @@ function renderSettings() {
       flash(error.message);
     }
   };
+  document.getElementById("test-navidrome").onclick = async () => {
+    try {
+      const result = await api("/api/navidrome/test", { method: "POST", body: JSON.stringify(settingsPayload()) });
+      flash(`Navidrome ${result.version || ""} erreichbar`.trim(), true);
+    } catch (error) {
+      flash(error.message);
+    }
+  };
   document.getElementById("test-oidc").onclick = async () => {
     try {
       const result = await api("/api/oidc/test", { method: "POST", body: JSON.stringify(settingsPayload()) });
@@ -1328,6 +1516,9 @@ function settingsPayload() {
     sabnzbd_api_key: document.getElementById("sab-key").value.trim(),
     sabnzbd_category: document.getElementById("sab-cat").value.trim(),
     sabnzbd_music_category: document.getElementById("sab-music-cat").value.trim(),
+    navidrome_url: document.getElementById("navidrome-url").value.trim(),
+    navidrome_user: document.getElementById("navidrome-user").value.trim(),
+    navidrome_password: document.getElementById("navidrome-password").value.trim(),
     language: document.getElementById("default-language").value,
     page_size: Number(document.getElementById("page-size").value || 50),
     oidc_enabled: document.getElementById("oidc-enabled").checked,
