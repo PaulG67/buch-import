@@ -187,3 +187,64 @@ def test_lookup_music_album_for_track_uses_itunes_when_musicbrainz_misses(monkey
     assert found["track"] == "Patient Zero"
     assert found["album"] == "The Life of a Showgirl: The Encore"
     assert found["source"] == "iTunes"
+
+
+def test_lookup_music_album_for_track_ignores_other_patient_zero_artists(monkeypatch):
+    def fake_json(url):
+        if "musicbrainz.org" in url:
+            return {
+                "recordings": [
+                    {
+                        "title": "Patient Zero",
+                        "artist-credit": [{"name": "Still Silent"}],
+                        "releases": [{"title": "Sick World"}],
+                    },
+                    {
+                        "title": "Taylor Swift",
+                        "artist-credit": [{"name": "Austin Kyle"}],
+                        "releases": [{"title": "Stuck In Your Head"}],
+                    },
+                    {
+                        "title": "Patient Zero Escapism (Taylor Swift vs. RAYE)",
+                        "artist-credit": [{"name": "Bruno P."}],
+                        "releases": [{"title": "Bootie Mashup Top 10 October 2026"}],
+                    },
+                ]
+            }
+        if "itunes.apple.com" in url:
+            return {
+                "results": [
+                    {
+                        "artistName": "Aimee Mann",
+                        "trackName": "Patient Zero",
+                        "collectionName": "Mental Illness",
+                    },
+                    {
+                        "artistName": "Taylor Swift",
+                        "trackName": "Patient Zero",
+                        "collectionName": "The Life of a Showgirl: The Encore",
+                    },
+                    {
+                        "artistName": "Epic Symphonic Orchestra",
+                        "trackName": "Patient Zero (Taylor Swift)",
+                        "collectionName": "Patient Zero (Taylor Swift) - Single",
+                    },
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr("app.covers._get_json", fake_json)
+    found = lookup_music_album_for_track(query="patient zero taylor")
+    assert found["artist"] == "Taylor Swift"
+    assert found["track"] == "Patient Zero"
+    assert found["album"] == "The Life of a Showgirl: The Encore"
+    assert found["albums"] == ["The Life of a Showgirl: The Encore"]
+    assert found["source"] == "iTunes"
+
+    found = lookup_music_album_for_track(query="Taylor Swift Patient Zero")
+    assert found["artist"] == "Taylor Swift"
+    assert found["album"] == "The Life of a Showgirl: The Encore"
+
+    found = lookup_music_album_for_track(artist="Taylor", track="Patient Zero")
+    assert found["artist"] == "Taylor Swift"
+    assert found["album"] == "The Life of a Showgirl: The Encore"

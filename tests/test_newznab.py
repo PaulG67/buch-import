@@ -335,6 +335,7 @@ def test_music_results_match_requires_artist_and_track():
     items = [{"title": "Offish-Patient Zero EP", "artist": "Offish", "album": "Patient Zero EP"}]
     assert music_results_match(items, query="Patient Zero")
     assert not music_results_match(items, query="Taylor Swift Patient Zero")
+    assert not music_results_match(items, query="patient zero taylor")
     assert not music_results_match([], query="Taylor Swift Patient Zero")
     album = [{"title": "Taylor Swift-The Life of a Showgirl The Encore", "artist": "Taylor Swift", "album": "The Life of a Showgirl The Encore"}]
     assert music_results_match(album, artist="Taylor Swift", album="The Life of a Showgirl: The Encore")
