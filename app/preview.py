@@ -1,15 +1,16 @@
-"""YouTube-Vorschau für Musiktitel, ohne Audio-Download."""
+"""Offizielle Titelvorschau für Musik, ohne Audio-Download."""
 
 from __future__ import annotations
 
 import json
 import re
 import threading
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from app.newznab import parse_music_release
@@ -18,12 +19,15 @@ USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+ITUNES_USER_AGENT = "buch-import/1.4 (https://github.com/PaulG67/buch-import)"
 SEARCH_TIMEOUT = 12
+ITUNES_TIMEOUT = 8
 CACHE_TTL = timedelta(minutes=30)
+ITUNES_COUNTRIES = ("CH", "DE", "US")
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YT_DATA_MARK = "var ytInitialData = "
 BAD_TITLE_RE = re.compile(
-    r"\b(?:karaoke|nightcore|reaction|reactions|reacts|reaktion|reaktionen|8d audio|slowed|reverb|sped up|cover|remix|remixed|tribute|unofficial|fanvideo|fan video)\b",
+    r"\b(?:karaoke|nightcore|reaction|reactions|reacts|reaktion|reaktionen|8d audio|slowed|reverb|sped up|cover|remix|remixed|tribute|unofficial|fanvideo|fan video|piano cover|guitar cover|instrumental|made famous by)\b",
     re.I,
 )
 NOISE_RE = re.compile(
@@ -34,6 +38,13 @@ FORMAT_PAREN_RE = re.compile(
     r"[\(\[]\s*(?:OV|FLAC|MP3|WEB|DTS(?:-HD)?|HD|HRA|Atmos|TrueHD|SACD|Blu-?ray|\d+\s*bit[^)\]]*)\s*[\)\]]",
     re.I,
 )
+PREVIEW_HOSTS = (
+    "itunes.apple.com",
+    "audio-ssl.itunes.apple.com",
+    "audio.itunes.apple.com",
+)
+APPLE_PAGE_HOSTS = ("music.apple.com", "itunes.apple.com", "geo.music.apple.com")
+APPLE_EMBED_HOSTS = ("embed.music.apple.com",)
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, dict[str, Any]] = {}
@@ -63,24 +74,53 @@ def find_music_preview(
     album: str = "",
     track: str = "",
 ) -> dict[str, Any]:
+    parsed = parse_music_release(title)
+    artist = _clean_preview_text(artist or parsed.get("artist") or "")
+    album = _clean_preview_text(album or parsed.get("album") or "")
+    track = _clean_preview_text(track or parsed.get("track") or "")
+    if not track:
+        raise PreviewError(
+            "Für die Vorschau fehlt der Liedtitel. Gib das Lied in der Suche an oder öffne einen Treffer, bei dem das Lied bekannt ist."
+        )
     query = preview_query(title, artist, album, track)
     if not query:
         raise PreviewError("Für die Vorschau fehlt ein Musiktitel")
-    cached = _cache_get(query)
+    cache_key = f"{query}|{album}".lower()
+    cached = _cache_get(cache_key)
     if cached:
         return cached
-    html = _fetch_search(query)
-    items = rank_preview_items(parse_search_results(html), artist=artist, album=album, track=track, title=title)
-    items = _prefer_embeddable(items)
-    payload = {
-        "query": query,
-        "search_url": "https://www.youtube.com/results?" + urlencode({"search_query": query}),
-        "items": items[:8],
-    }
-    if not payload["items"]:
-        raise PreviewError("Keine YouTube-Vorschau gefunden")
-    _cache_set(query, payload)
-    return payload
+    apple = _find_apple_preview(artist=artist, album=album, track=track, query=query)
+    if apple:
+        _cache_set(cache_key, apple)
+        return apple
+    youtube = _find_youtube_preview(title=title, artist=artist, album=album, track=track, query=query)
+    if youtube:
+        youtube["fallback"] = True
+        youtube["fallback_note"] = "Keine Apple-Music-Vorschau gefunden. Es folgt eine YouTube-Vorschau."
+        _cache_set(cache_key, youtube)
+        return youtube
+    raise PreviewError("Keine Vorschau für dieses Lied gefunden")
+
+
+def pick_apple_preview(
+    results: list[Any],
+    artist: str = "",
+    album: str = "",
+    track: str = "",
+    query: str = "",
+) -> dict[str, Any] | None:
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for index, row in enumerate(results):
+        if not isinstance(row, dict):
+            continue
+        item = _apple_item(row, artist=artist, album=album, track=track, query=query)
+        if not item:
+            continue
+        scored.append((_apple_score(row, artist, album, track, query), -index, item))
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    return scored[0][2]
 
 
 def parse_search_results(html: str) -> list[dict[str, str]]:
@@ -115,6 +155,237 @@ def rank_preview_items(
         scored.append((_score(item, artist, album, track, title), -index, item))
     scored.sort(reverse=True)
     return [item for _score_value, _index, item in scored]
+
+
+def _find_apple_preview(artist: str, album: str, track: str, query: str) -> dict[str, Any] | None:
+    last_error = ""
+    for country in ITUNES_COUNTRIES:
+        try:
+            results = _itunes_search(query, country)
+        except PreviewError as exc:
+            last_error = str(exc)
+            continue
+        picked = pick_apple_preview(results, artist=artist, album=album, track=track, query=query)
+        if picked:
+            picked["query"] = query
+            picked["country"] = country.lower()
+            return picked
+    if last_error and last_error.startswith("Apple"):
+        return None
+    return None
+
+
+def _find_youtube_preview(
+    title: str,
+    artist: str,
+    album: str,
+    track: str,
+    query: str,
+) -> dict[str, Any] | None:
+    try:
+        html = _fetch_search(query)
+    except PreviewError:
+        return None
+    items = rank_preview_items(parse_search_results(html), artist=artist, album=album, track=track, title=title)
+    items = _prefer_embeddable(items)
+    if not items:
+        return None
+    return {
+        "source": "youtube",
+        "query": query,
+        "search_url": "https://www.youtube.com/results?" + urlencode({"search_query": query}),
+        "items": items[:8],
+    }
+
+
+def _itunes_search(query: str, country: str) -> list[Any]:
+    params = urlencode(
+        {
+            "term": query,
+            "entity": "song",
+            "media": "music",
+            "limit": "25",
+            "country": country,
+        }
+    )
+    url = "https://itunes.apple.com/search?" + params
+    request = Request(
+        url,
+        headers={
+            "User-Agent": ITUNES_USER_AGENT,
+            "Accept": "application/json",
+            "Accept-Language": "de-CH,de;q=0.9,en;q=0.6",
+        },
+    )
+    try:
+        with urlopen(request, timeout=ITUNES_TIMEOUT) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+    except HTTPError as exc:
+        raise PreviewError(f"Apple Music antwortet mit {exc.code}") from exc
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError) as exc:
+        raise PreviewError("Apple Music ist gerade nicht erreichbar") from exc
+    results = payload.get("results") if isinstance(payload, dict) else None
+    return results if isinstance(results, list) else []
+
+
+def _apple_item(
+    row: dict[str, Any],
+    artist: str,
+    album: str,
+    track: str,
+    query: str,
+) -> dict[str, Any] | None:
+    if str(row.get("kind") or "") not in {"", "song"}:
+        return None
+    found_artist = str(row.get("artistName") or "").strip()
+    found_track = str(row.get("trackName") or row.get("trackCensoredName") or "").strip()
+    found_album = str(row.get("collectionName") or row.get("collectionCensoredName") or "").strip()
+    preview_url = _safe_preview_url(str(row.get("previewUrl") or ""))
+    if not preview_url or not found_track:
+        return None
+    blob = f"{found_artist} {found_track} {found_album}"
+    wanted = f"{artist} {track} {album} {query}"
+    if BAD_TITLE_RE.search(blob) and not BAD_TITLE_RE.search(wanted):
+        return None
+    if not _track_matches(track, found_track):
+        return None
+    if artist and not _artist_matches(artist, found_artist):
+        return None
+    collection_id = str(row.get("collectionId") or "").strip()
+    track_id = str(row.get("trackId") or "").strip()
+    country = str(row.get("country") or "CH").strip().lower()
+    if country == "che":
+        country = "ch"
+    elif country == "usa":
+        country = "us"
+    elif country == "deu":
+        country = "de"
+    elif len(country) != 2:
+        country = "ch"
+    page_url = _safe_apple_page(str(row.get("trackViewUrl") or row.get("collectionViewUrl") or ""))
+    embed = ""
+    if collection_id.isdigit() and track_id.isdigit():
+        embed = f"https://embed.music.apple.com/{country}/album/{collection_id}?i={track_id}"
+        if not _safe_apple_embed(embed):
+            embed = ""
+    artwork = _apple_artwork(str(row.get("artworkUrl100") or row.get("artworkUrl60") or ""))
+    return {
+        "source": "apple",
+        "id": track_id,
+        "title": found_track,
+        "artist": found_artist,
+        "album": found_album,
+        "channel": found_artist,
+        "preview_url": preview_url,
+        "artwork": artwork,
+        "embed": embed,
+        "url": page_url,
+        "items": [],
+    }
+
+
+def _apple_score(row: dict[str, Any], artist: str, album: str, track: str, query: str) -> int:
+    found_artist = str(row.get("artistName") or "")
+    found_track = str(row.get("trackName") or "")
+    found_album = str(row.get("collectionName") or "")
+    score = 0
+    wanted_track = _normalize_preview(track)
+    got_track = _normalize_preview(found_track)
+    wanted_artist = _normalize_preview(artist)
+    got_artist = _normalize_preview(found_artist)
+    wanted_album = _normalize_preview(album)
+    got_album = _normalize_preview(found_album)
+    if wanted_track and got_track == wanted_track:
+        score += 20
+    elif wanted_track and got_track.startswith(wanted_track):
+        score += 12
+    if wanted_artist and got_artist == wanted_artist:
+        score += 16
+    elif wanted_artist and wanted_artist in got_artist:
+        score += 8
+    if wanted_album and got_album:
+        if wanted_album == got_album:
+            score += 10
+        elif wanted_album in got_album or got_album in wanted_album:
+            score += 5
+    if re.search(r"\blive\b", found_track, re.I) and "live" not in f"{track} {album} {query}".lower():
+        score -= 6
+    if str(row.get("collectionExplicitness") or "") == "cleaned":
+        score -= 1
+    return score
+
+
+def _track_matches(wanted: str, found: str) -> bool:
+    wanted_n = _normalize_preview(wanted)
+    found_n = _normalize_preview(found)
+    if not wanted_n or not found_n:
+        return False
+    if wanted_n == found_n:
+        return True
+    if found_n.startswith(wanted_n + " "):
+        extra = found_n[len(wanted_n) :].strip()
+        if extra.startswith("feat") or extra.startswith("ft") or extra.startswith("with"):
+            return True
+        return False
+    wanted_tokens = [token for token in wanted_n.split() if len(token) >= 2]
+    found_tokens = set(found_n.split())
+    return bool(wanted_tokens) and all(token in found_tokens for token in wanted_tokens) and len(found_n) <= len(wanted_n) + 18
+
+
+def _artist_matches(wanted: str, found: str) -> bool:
+    wanted_n = _normalize_preview(wanted)
+    found_n = _normalize_preview(found)
+    if not wanted_n or not found_n:
+        return False
+    if wanted_n == found_n or wanted_n in found_n or found_n in wanted_n:
+        return True
+    primary = _normalize_preview(re.split(r"\s+(?:feat|ft|with|&|,)\s+", found, maxsplit=1, flags=re.I)[0])
+    return bool(primary) and (wanted_n == primary or wanted_n in primary or primary in wanted_n)
+
+
+def _safe_preview_url(url: str) -> str:
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or not host:
+        return ""
+    if host in PREVIEW_HOSTS or host.endswith(".itunes.apple.com"):
+        return parsed.geturl()
+    return ""
+
+
+def _safe_apple_page(url: str) -> str:
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in APPLE_PAGE_HOSTS:
+        return ""
+    return parsed.geturl()
+
+
+def _safe_apple_embed(url: str) -> str:
+    parsed = urlparse((url or "").strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https" or host not in APPLE_EMBED_HOSTS:
+        return ""
+    return parsed.geturl()
+
+
+def _apple_artwork(url: str) -> str:
+    text = (url or "").strip()
+    if not text.startswith("https://"):
+        return ""
+    host = (urlparse(text).hostname or "").lower()
+    if not (host.endswith(".mzstatic.com") or host.endswith(".apple.com")):
+        return ""
+    return re.sub(r"/\d+x\d+bb\.", "/300x300bb.", text)
+
+
+def _normalize_preview(value: str) -> str:
+    text = unicodedata.normalize("NFKD", value or "")
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    text = text.replace("ß", "ss").replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+    text = text.lower()
+    text = re.sub(r"[^a-z0-9]+", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _score(item: dict[str, str], artist: str, album: str, track: str, query_title: str = "") -> int:

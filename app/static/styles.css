@@ -333,6 +333,32 @@ body.media-music .cover-preview { width: 220px; max-height: 220px; }
   border-radius: 12px;
   background: #101820;
 }
+.preview-frame-apple {
+  aspect-ratio: auto;
+  height: 175px;
+  margin-top: .9rem;
+  background: transparent;
+}
+.preview-apple {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: .9rem;
+  align-items: start;
+}
+.preview-artwork {
+  width: 96px;
+  height: 96px;
+  object-fit: cover;
+  border-radius: 12px;
+  background: #d9e3ea;
+}
+.preview-apple-meta { margin: 0 0 .35rem; font-weight: 650; }
+.preview-audio { display: block; width: 100%; margin-top: .55rem; }
+.preview-track-label { display: grid; gap: .3rem; font-weight: 600; margin-top: .6rem; }
+@media (max-width: 640px) {
+  .preview-apple { grid-template-columns: 72px 1fr; }
+  .preview-artwork { width: 72px; height: 72px; }
+}
 .btn {
   display: inline-flex;
   align-items: center;

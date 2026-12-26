@@ -772,7 +772,7 @@ function bindBookEvents() {
     row.querySelector(".grab-one").onclick = () => grabSelected([item]);
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
     const previewBtn = row.querySelector(".preview-one");
-    if (previewBtn && item) previewBtn.onclick = () => openMusicPreview(item);
+    if (previewBtn && item) previewBtn.onclick = () => openMusicPreview(previewItem(item));
     const playlistBtn = row.querySelector(".playlist-one");
     if (playlistBtn && item) playlistBtn.onclick = () => openNavidromePlaylist(item);
     const titleBtn = row.querySelector(".book-title");
@@ -956,7 +956,25 @@ function closeBookDetails() {
 
 function closeMusicPreview() {
   const modal = document.getElementById("preview-modal");
-  if (modal) modal.remove();
+  if (!modal) return;
+  const audio = modal.querySelector("audio");
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  }
+  modal.remove();
+}
+
+function previewItem(item) {
+  const track = chosenTrack(item) || String((item && item.track) || "").trim();
+  return {
+    ...item,
+    track,
+    artist: (item && (item.artist || item.author)) || "",
+    album: (item && item.album) || "",
+    title: (item && item.title) || "",
+  };
 }
 
 function closeNavidromePlaylist() {
@@ -1319,15 +1337,52 @@ async function openNavidromePlaylist(item) {
 function previewEmbedUrl(embed) {
   try {
     const url = new URL(embed, window.location.origin);
-    url.searchParams.set("origin", window.location.origin);
-    url.searchParams.set("playsinline", "1");
+    if (url.hostname.includes("youtube")) {
+      url.searchParams.set("origin", window.location.origin);
+      url.searchParams.set("playsinline", "1");
+    }
     return url.toString();
   } catch (_error) {
     return embed;
   }
 }
 
+function previewTrackPrompt(modal, item) {
+  modal.querySelector(".modal-card").innerHTML = `
+    <div class="modal-head">
+      <h2 id="preview-title">Vorschau</h2>
+      <button type="button" class="ghost modal-close">Schliessen</button>
+    </div>
+    <p class="hint">Für die Vorschau braucht es den Liedtitel. Es wird nur dieses eine Lied angespielt, nicht das ganze Album.</p>
+    <label class="preview-track-label">Lied
+      <input id="preview-track-input" type="search" value="${escapeHtml(item.track || "")}" placeholder="Titel des Liedes" />
+    </label>
+    <div class="actions" style="margin-top:.8rem">
+      <button type="button" class="primary" id="preview-track-start">Vorschau starten</button>
+    </div>
+  `;
+  modal.querySelector(".modal-close").onclick = closeMusicPreview;
+  const input = document.getElementById("preview-track-input");
+  const start = document.getElementById("preview-track-start");
+  const run = () => {
+    const track = (input && input.value.trim()) || "";
+    if (!track) {
+      flash("Bitte den Liedtitel eintragen.");
+      return;
+    }
+    openMusicPreview({ ...item, track });
+  };
+  if (start) start.onclick = run;
+  if (input) {
+    input.focus();
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") run();
+    });
+  }
+}
+
 async function openMusicPreview(item) {
+  const preview = previewItem(item || {});
   closeBookDetails();
   closeMusicPreview();
   const modal = document.createElement("div");
@@ -1339,7 +1394,7 @@ async function openMusicPreview(item) {
         <h2 id="preview-title">Vorschau</h2>
         <button type="button" class="ghost modal-close">Schliessen</button>
       </div>
-      <p class="hint">Suche ein passendes YouTube-Video…</p>
+      <p class="hint">Suche die Apple-Music-Vorschau…</p>
     </div>
   `;
   document.body.appendChild(modal);
@@ -1354,11 +1409,15 @@ async function openMusicPreview(item) {
     }
   };
   document.addEventListener("keydown", onKey);
+  if (!preview.track) {
+    previewTrackPrompt(modal, preview);
+    return;
+  }
   const params = new URLSearchParams();
-  if (item.title) params.set("title", item.title);
-  if (item.artist) params.set("artist", item.artist);
-  if (item.album) params.set("album", item.album);
-  if (item.track) params.set("track", item.track);
+  if (preview.title) params.set("title", preview.title);
+  if (preview.artist) params.set("artist", preview.artist);
+  if (preview.album) params.set("album", preview.album);
+  if (preview.track) params.set("track", preview.track);
   let data = {};
   try {
     data = await api(`/api/music/preview?${params.toString()}`);
@@ -1375,15 +1434,49 @@ async function openMusicPreview(item) {
     return;
   }
   if (!document.getElementById("preview-modal")) return;
+  if (data.source === "apple") {
+    renderApplePreview(modal, data, preview);
+    return;
+  }
+  renderYoutubePreview(modal, data, preview);
+}
+
+function renderApplePreview(modal, data, item) {
+  const title = data.title || item.track || "Vorschau";
+  const artist = data.artist || item.artist || "";
+  const album = data.album || item.album || "";
+  modal.querySelector(".modal-card").innerHTML = `
+    <div class="modal-head">
+      <h2 id="preview-title">${escapeHtml(title)}</h2>
+      <button type="button" class="ghost modal-close">Schliessen</button>
+    </div>
+    <div class="preview-apple">
+      ${data.artwork ? `<img class="preview-artwork" src="${escapeHtml(data.artwork)}" alt="" />` : ""}
+      <div>
+        <p class="preview-apple-meta">${escapeHtml([artist, album].filter(Boolean).join(" · "))}</p>
+        <p class="hint">Offizielle 30-Sekunden-Vorschau von Apple Music. Es wird nur dieses Lied angespielt.</p>
+        ${data.preview_url ? `<audio class="preview-audio" controls preload="metadata" src="${escapeHtml(data.preview_url)}"></audio>` : ""}
+      </div>
+    </div>
+    ${data.embed ? `<iframe class="preview-frame preview-frame-apple" src="${escapeHtml(data.embed)}" title="Apple-Music-Vorschau" allow="autoplay *; encrypted-media *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"></iframe>` : ""}
+    <div class="actions" style="margin-top:.8rem">
+      ${data.url ? `<a class="btn" href="${escapeHtml(data.url)}" target="_blank" rel="noopener">Auf Apple Music öffnen</a>` : ""}
+    </div>
+  `;
+  modal.querySelector(".modal-close").onclick = closeMusicPreview;
+}
+
+function renderYoutubePreview(modal, data, item) {
   const items = data.items || [];
   let index = 0;
   const renderPreview = () => {
     const current = items[index] || {};
     modal.querySelector(".modal-card").innerHTML = `
       <div class="modal-head">
-        <h2 id="preview-title">${escapeHtml(current.title || item.album || item.title || "Vorschau")}</h2>
+        <h2 id="preview-title">${escapeHtml(current.title || item.track || item.album || item.title || "Vorschau")}</h2>
         <button type="button" class="ghost modal-close">Schliessen</button>
       </div>
+      ${data.fallback_note ? `<p class="hint">${escapeHtml(data.fallback_note)}</p>` : ""}
       <p class="hint">${escapeHtml(current.channel || "YouTube")}${data.query ? " · Suche: " + escapeHtml(data.query) : ""} · ${index + 1} / ${items.length}</p>
       ${current.embed ? `<iframe class="preview-frame" src="${escapeHtml(previewEmbedUrl(current.embed))}" title="YouTube-Vorschau" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>` : ""}
       <p class="hint">Falls das Video hier nicht startet, öffne es auf YouTube.</p>
@@ -1490,7 +1583,15 @@ async function openBookDetails(item, coverImg) {
   `;
   modal.querySelector(".modal-close").onclick = closeBookDetails;
   const preview = document.getElementById("details-preview");
-  if (preview) preview.onclick = () => openMusicPreview({ ...item, ...data, title: data.title || item.title });
+  if (preview) preview.onclick = () => openMusicPreview(previewItem({
+    ...item,
+    ...data,
+    title: data.title || item.title,
+    track: data.track || item.track || item.contains_track,
+    contains_track: item.contains_track,
+    artist: data.artist || item.artist,
+    album: data.album || item.album,
+  }));
   const playlist = document.getElementById("details-playlist");
   if (playlist) {
     playlist.onclick = () => openNavidromePlaylist({

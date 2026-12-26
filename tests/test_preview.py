@@ -1,5 +1,5 @@
 from app.main import create_app
-from app.preview import parse_search_results, preview_query, rank_preview_items
+from app.preview import parse_search_results, pick_apple_preview, preview_query, rank_preview_items
 
 
 SEARCH_HTML = """
@@ -11,6 +11,46 @@ var ytInitialData = {"contents":{"twoColumnSearchResultsRenderer":{"primaryConte
 ]}}]}}}}}};
 </script></html>
 """
+
+APPLE_RESULTS = [
+    {
+        "kind": "song",
+        "artistName": "Sub Zero Project",
+        "collectionName": "Contagion",
+        "trackName": "Patient Zero",
+        "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/other.m4a",
+        "collectionId": 1458556008,
+        "trackId": 1458556009,
+        "country": "CHE",
+        "trackViewUrl": "https://music.apple.com/ch/album/patient-zero/1458556008?i=1458556009",
+        "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/other/100x100bb.jpg",
+    },
+    {
+        "kind": "song",
+        "artistName": "Piano Seasons",
+        "collectionName": "Patient Zero - EP",
+        "trackName": "Patient Zero (Piano Cover)",
+        "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/cover.m4a",
+        "collectionId": 1,
+        "trackId": 2,
+        "country": "CHE",
+        "trackViewUrl": "https://music.apple.com/ch/album/cover/1?i=2",
+        "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/cover/100x100bb.jpg",
+    },
+    {
+        "kind": "song",
+        "artistName": "Taylor Swift",
+        "collectionName": "The Life of a Showgirl: The Encore",
+        "trackName": "Patient Zero",
+        "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/patient-zero.m4a",
+        "collectionId": 6814997249,
+        "trackId": 6814997425,
+        "country": "CHE",
+        "trackViewUrl": "https://music.apple.com/ch/album/patient-zero/6814997249?i=6814997425",
+        "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/swift/100x100bb.jpg",
+        "collectionExplicitness": "explicit",
+    },
+]
 
 
 def test_preview_query_prefers_artist_and_album():
@@ -56,6 +96,33 @@ def test_parse_and_rank_prefers_matching_artist():
     assert namesake[0]["id"] == "jjjjjjjjjjj"
 
 
+def test_pick_apple_preview_matches_chosen_song():
+    picked = pick_apple_preview(
+        APPLE_RESULTS,
+        artist="Taylor Swift",
+        album="The Life of a Showgirl: The Encore",
+        track="Patient Zero",
+        query="Taylor Swift Patient Zero",
+    )
+    assert picked is not None
+    assert picked["source"] == "apple"
+    assert picked["title"] == "Patient Zero"
+    assert picked["artist"] == "Taylor Swift"
+    assert picked["preview_url"].endswith("patient-zero.m4a")
+    assert picked["embed"] == "https://embed.music.apple.com/ch/album/6814997249?i=6814997425"
+    assert "300x300bb" in picked["artwork"]
+
+
+def test_pick_apple_preview_rejects_wrong_artist_and_covers():
+    picked = pick_apple_preview(
+        APPLE_RESULTS[:2],
+        artist="Taylor Swift",
+        track="Patient Zero",
+        query="Taylor Swift Patient Zero",
+    )
+    assert picked is None
+
+
 def test_music_preview_api(tmp_path, monkeypatch):
     monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
     app = create_app()
@@ -65,21 +132,31 @@ def test_music_preview_api(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "app.main.find_music_preview",
         lambda **_kwargs: {
-            "query": "Daft Punk Discovery",
-            "search_url": "https://www.youtube.com/results?search_query=Daft+Punk+Discovery",
-            "items": [
-                {
-                    "id": "bbbbbbbbbbb",
-                    "title": "Daft Punk - Discovery (Full Album)",
-                    "channel": "Daft Punk",
-                    "embed": "https://www.youtube-nocookie.com/embed/bbbbbbbbbbb?autoplay=1&rel=0",
-                    "url": "https://www.youtube.com/watch?v=bbbbbbbbbbb",
-                }
-            ],
+            "source": "apple",
+            "query": "Taylor Swift Patient Zero",
+            "title": "Patient Zero",
+            "artist": "Taylor Swift",
+            "album": "The Life of a Showgirl: The Encore",
+            "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/patient-zero.m4a",
+            "embed": "https://embed.music.apple.com/ch/album/6814997249?i=6814997425",
+            "url": "https://music.apple.com/ch/album/patient-zero/6814997249?i=6814997425",
+            "items": [],
         },
     )
-    response = client.get("/api/music/preview?artist=Daft+Punk&album=Discovery")
+    response = client.get("/api/music/preview?artist=Taylor+Swift&track=Patient+Zero")
     assert response.status_code == 200
     data = response.get_json()
-    assert data["items"][0]["id"] == "bbbbbbbbbbb"
-    assert "youtube-nocookie.com/embed/" in data["items"][0]["embed"]
+    assert data["source"] == "apple"
+    assert data["title"] == "Patient Zero"
+    assert data["artist"] == "Taylor Swift"
+    assert "itunes.apple.com" in data["preview_url"]
+
+
+def test_music_preview_requires_track(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    client.post("/setup", data={"username": "admin", "password": "geheim123", "display_name": "Admin"})
+    response = client.get("/api/music/preview?artist=Taylor+Swift&album=The+Life+of+a+Showgirl")
+    assert response.status_code == 400
+    assert "Liedtitel" in response.get_json()["error"]
