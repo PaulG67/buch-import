@@ -90,18 +90,28 @@ def find_music_preview(
     album: str = "",
     track: str = "",
 ) -> dict[str, Any]:
+    parsed = parse_music_release(title)
+    highlight = _clean_preview_text(track or parsed.get("track") or "")
     artist, album, track, inferred = resolve_preview_target(title, artist, album, track)
     if not track:
         raise PreviewError("Für die Vorschau fehlt ein Musiktitel")
-    query = preview_query(title, artist, album, track)
+    query = preview_query(title, artist, album, "" if inferred else track)
+    if not query:
+        query = preview_query(title, artist, album, track)
     if not query:
         raise PreviewError("Für die Vorschau fehlt ein Musiktitel")
-    cache_key = f"{query}|{album}|{int(inferred)}".lower()
+    cache_key = f"{query}|{album}|{highlight}|{int(inferred)}".lower()
     cached = _cache_get(cache_key)
     if cached:
         return cached
+    if album:
+        apple_album = _find_apple_album(artist=artist, album=album, highlight=highlight, query=query)
+        if apple_album:
+            _cache_set(cache_key, apple_album)
+            return apple_album
     apple = _find_apple_preview(artist=artist, album=album, track=track, query=query, strict_track=not inferred)
     if apple:
+        apple["kind"] = "song"
         _cache_set(cache_key, apple)
         return apple
     youtube = _find_youtube_preview(title=title, artist=artist, album=album, track=track, query=query)
@@ -111,6 +121,65 @@ def find_music_preview(
         _cache_set(cache_key, youtube)
         return youtube
     raise PreviewError("Keine Vorschau für dieses Lied gefunden")
+
+
+def pick_apple_album(
+    results: list[Any],
+    artist: str = "",
+    album: str = "",
+    query: str = "",
+) -> dict[str, Any] | None:
+    scored: list[tuple[int, int, dict[str, Any]]] = []
+    for index, row in enumerate(results):
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("wrapperType") or "") not in {"", "collection"}:
+            continue
+        found_artist = str(row.get("artistName") or "").strip()
+        found_album = str(row.get("collectionName") or row.get("collectionCensoredName") or "").strip()
+        collection_id = str(row.get("collectionId") or "").strip()
+        if not collection_id.isdigit() or not found_album:
+            continue
+        blob = f"{found_artist} {found_album}"
+        wanted = f"{artist} {album} {query}"
+        if BAD_TITLE_RE.search(blob) and not BAD_TITLE_RE.search(wanted):
+            continue
+        if artist and not _artist_matches(artist, found_artist):
+            continue
+        if album and not _album_matches(album, found_album):
+            continue
+        scored.append((_apple_album_score(row, artist, album), -index, row))
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    return scored[0][2]
+
+
+def album_tracks_from_lookup(
+    results: list[Any],
+    highlight: str = "",
+    country: str = "ch",
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    collection: dict[str, Any] = {}
+    tracks: list[dict[str, Any]] = []
+    for row in results:
+        if not isinstance(row, dict):
+            continue
+        if str(row.get("wrapperType") or "") == "collection":
+            collection = row
+            continue
+        if str(row.get("kind") or "") not in {"", "song"}:
+            continue
+        item = _album_track_item(row, country=country)
+        if item:
+            tracks.append(item)
+    tracks.sort(key=lambda item: (int(item.get("disc") or 1), int(item.get("number") or 0), item.get("title") or ""))
+    if highlight:
+        for index, item in enumerate(tracks):
+            if _track_matches(highlight, item.get("title") or ""):
+                item["highlight"] = True
+                break
+    return collection, tracks
 
 
 def pick_apple_preview(
@@ -174,6 +243,59 @@ def rank_preview_items(
         scored.append((_score(item, artist, album, track, title), -index, item))
     scored.sort(reverse=True)
     return [item for _score_value, _index, item in scored]
+
+
+def _find_apple_album(artist: str, album: str, highlight: str, query: str) -> dict[str, Any] | None:
+    search_term = " ".join(part for part in [artist, album] if part) or query
+    for country in ITUNES_COUNTRIES:
+        try:
+            results = _itunes_album_search(search_term, country)
+        except PreviewError:
+            continue
+        picked = pick_apple_album(results, artist=artist, album=album, query=query)
+        if not picked:
+            continue
+        collection_id = str(picked.get("collectionId") or "")
+        try:
+            lookup = _itunes_lookup(collection_id, country)
+        except PreviewError:
+            continue
+        collection, tracks = album_tracks_from_lookup(lookup, highlight=highlight, country=country.lower())
+        if len(tracks) < 2:
+            continue
+        source = collection or picked
+        found_album = str(source.get("collectionName") or picked.get("collectionName") or album)
+        found_artist = str(source.get("artistName") or picked.get("artistName") or artist)
+        selected = next((index for index, item in enumerate(tracks) if item.get("highlight")), 0)
+        current = tracks[selected]
+        country_code = _apple_country(str(source.get("country") or country))
+        page_url = _safe_apple_page(str(source.get("collectionViewUrl") or picked.get("collectionViewUrl") or ""))
+        artwork = _apple_artwork(str(source.get("artworkUrl100") or picked.get("artworkUrl100") or ""))
+        embed = ""
+        if collection_id.isdigit():
+            embed = f"https://embed.music.apple.com/{country_code}/album/{collection_id}"
+            if current.get("id"):
+                embed += f"?i={current['id']}"
+            if not _safe_apple_embed(embed):
+                embed = ""
+        return {
+            "source": "apple",
+            "kind": "album",
+            "query": query,
+            "id": collection_id,
+            "title": found_album,
+            "artist": found_artist,
+            "album": found_album,
+            "artwork": artwork,
+            "url": page_url,
+            "embed": embed,
+            "preview_url": current.get("preview_url") or "",
+            "selected": selected,
+            "tracks": tracks,
+            "country": country_code,
+            "items": [],
+        }
+    return None
 
 
 def _find_apple_preview(
@@ -240,7 +362,28 @@ def _itunes_search(query: str, country: str) -> list[Any]:
             "country": country,
         }
     )
-    url = "https://itunes.apple.com/search?" + params
+    return _itunes_results("https://itunes.apple.com/search?" + params)
+
+
+def _itunes_album_search(query: str, country: str) -> list[Any]:
+    params = urlencode(
+        {
+            "term": query,
+            "entity": "album",
+            "media": "music",
+            "limit": "15",
+            "country": country,
+        }
+    )
+    return _itunes_results("https://itunes.apple.com/search?" + params)
+
+
+def _itunes_lookup(collection_id: str, country: str) -> list[Any]:
+    params = urlencode({"id": collection_id, "entity": "song", "country": country})
+    return _itunes_results("https://itunes.apple.com/lookup?" + params)
+
+
+def _itunes_results(url: str) -> list[Any]:
     request = Request(
         url,
         headers={
@@ -308,6 +451,7 @@ def _apple_item(
     artwork = _apple_artwork(str(row.get("artworkUrl100") or row.get("artworkUrl60") or ""))
     return {
         "source": "apple",
+        "kind": "song",
         "id": track_id,
         "title": found_track,
         "artist": found_artist,
@@ -319,6 +463,79 @@ def _apple_item(
         "url": page_url,
         "items": [],
     }
+
+
+def _album_track_item(row: dict[str, Any], country: str = "ch") -> dict[str, Any] | None:
+    found_track = str(row.get("trackName") or row.get("trackCensoredName") or "").strip()
+    if not found_track:
+        return None
+    collection_id = str(row.get("collectionId") or "").strip()
+    track_id = str(row.get("trackId") or "").strip()
+    country_code = _apple_country(str(row.get("country") or country))
+    preview_url = _safe_preview_url(str(row.get("previewUrl") or ""))
+    page_url = _safe_apple_page(str(row.get("trackViewUrl") or row.get("collectionViewUrl") or ""))
+    embed = ""
+    if collection_id.isdigit() and track_id.isdigit():
+        embed = f"https://embed.music.apple.com/{country_code}/album/{collection_id}?i={track_id}"
+        if not _safe_apple_embed(embed):
+            embed = ""
+    millis = row.get("trackTimeMillis") or 0
+    try:
+        duration = int(millis) // 1000
+    except (TypeError, ValueError):
+        duration = 0
+    return {
+        "id": track_id,
+        "number": int(row.get("trackNumber") or 0),
+        "disc": int(row.get("discNumber") or 1),
+        "title": found_track,
+        "artist": str(row.get("artistName") or "").strip(),
+        "preview_url": preview_url,
+        "embed": embed,
+        "url": page_url,
+        "duration": duration,
+        "highlight": False,
+    }
+
+
+def _apple_album_score(row: dict[str, Any], artist: str, album: str) -> int:
+    found_artist = str(row.get("artistName") or "")
+    found_album = str(row.get("collectionName") or "")
+    score = 0
+    wanted_artist = _normalize_preview(artist)
+    got_artist = _normalize_preview(found_artist)
+    wanted_album = _normalize_preview(album)
+    got_album = _normalize_preview(found_album)
+    if wanted_artist and got_artist == wanted_artist:
+        score += 16
+    elif wanted_artist and wanted_artist in got_artist:
+        score += 8
+    if wanted_album and got_album == wanted_album:
+        score += 20
+    elif wanted_album and got_album and (wanted_album in got_album or got_album in wanted_album):
+        score += 10
+    try:
+        track_count = int(row.get("trackCount") or 0)
+    except (TypeError, ValueError):
+        track_count = 0
+    if track_count > 1:
+        score += 6
+    if str(row.get("collectionExplicitness") or "") == "cleaned":
+        score -= 1
+    return score
+
+
+def _apple_country(value: str) -> str:
+    country = (value or "").strip().lower()
+    if country in {"che", "ch"}:
+        return "ch"
+    if country in {"usa", "us"}:
+        return "us"
+    if country in {"deu", "de"}:
+        return "de"
+    if len(country) == 2:
+        return country
+    return "ch"
 
 
 def _apple_score(row: dict[str, Any], artist: str, album: str, track: str, query: str) -> int:

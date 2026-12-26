@@ -1397,11 +1397,67 @@ async function openMusicPreview(item) {
     return;
   }
   if (!document.getElementById("preview-modal")) return;
+  if (data.source === "apple" && data.kind === "album") {
+    renderAppleAlbumPreview(modal, data, preview);
+    return;
+  }
   if (data.source === "apple") {
     renderApplePreview(modal, data, preview);
     return;
   }
   renderYoutubePreview(modal, data, preview);
+}
+
+function renderAppleAlbumPreview(modal, data, item) {
+  const tracks = data.tracks || [];
+  let index = Number.isInteger(data.selected) ? data.selected : 0;
+  if (index < 0 || index >= tracks.length) index = 0;
+  const renderAlbum = () => {
+    const current = tracks[index] || {};
+    const artist = data.artist || item.artist || "";
+    const album = data.album || data.title || item.album || "";
+    modal.querySelector(".modal-card").innerHTML = `
+      <div class="modal-head">
+        <h2 id="preview-title">${escapeHtml(album || "Vorschau")}</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <div class="preview-apple">
+        ${data.artwork ? `<img class="preview-artwork" src="${escapeHtml(data.artwork)}" alt="" />` : ""}
+        <div>
+          <p class="preview-apple-meta">${escapeHtml(artist)}</p>
+          <p class="hint">Album mit ${tracks.length} Titeln. Wähle ein Lied zum Prüfen. Jede Vorschau dauert 30 Sekunden.</p>
+          ${current.preview_url ? `<audio class="preview-audio" controls preload="metadata" src="${escapeHtml(current.preview_url)}"></audio>` : `<p class="hint">Für «${escapeHtml(current.title || "dieses Lied")}» gibt es keine Vorschau.</p>`}
+        </div>
+      </div>
+      <ol class="preview-track-list">
+        ${tracks.map((track, trackIndex) => `
+          <li>
+            <button type="button" class="preview-track ${trackIndex === index ? "selected" : ""} ${track.highlight ? "highlight" : ""}" data-index="${trackIndex}">
+              <span class="preview-track-num">${escapeHtml(String(track.number || trackIndex + 1))}</span>
+              <span class="preview-track-name">${escapeHtml(track.title || "Titel")}${track.highlight ? " · gesucht" : ""}</span>
+              <span class="preview-track-state">${track.preview_url ? "Vorschau" : "Keine Vorschau"}</span>
+            </button>
+          </li>
+        `).join("")}
+      </ol>
+      ${current.embed ? `<iframe class="preview-frame preview-frame-apple" src="${escapeHtml(current.embed)}" title="Apple-Music-Vorschau" allow="autoplay *; encrypted-media *; clipboard-write" sandbox="allow-forms allow-popups allow-same-origin allow-scripts allow-storage-access-by-user-activation allow-top-navigation-by-user-activation"></iframe>` : ""}
+      <div class="actions" style="margin-top:.8rem">
+        ${current.url || data.url ? `<a class="btn" href="${escapeHtml(current.url || data.url)}" target="_blank" rel="noopener">Auf Apple Music öffnen</a>` : ""}
+      </div>
+    `;
+    modal.querySelector(".modal-close").onclick = closeMusicPreview;
+    modal.querySelectorAll(".preview-track").forEach((button) => {
+      button.onclick = () => {
+        const next = Number(button.dataset.index);
+        if (!Number.isInteger(next) || next === index) return;
+        const audio = modal.querySelector("audio");
+        if (audio) audio.pause();
+        index = next;
+        renderAlbum();
+      };
+    });
+  };
+  renderAlbum();
 }
 
 function renderApplePreview(modal, data, item) {

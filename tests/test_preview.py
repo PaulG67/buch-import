@@ -1,5 +1,13 @@
 from app.main import create_app
-from app.preview import parse_search_results, pick_apple_preview, preview_query, rank_preview_items, resolve_preview_target
+from app.preview import (
+    album_tracks_from_lookup,
+    parse_search_results,
+    pick_apple_album,
+    pick_apple_preview,
+    preview_query,
+    rank_preview_items,
+    resolve_preview_target,
+)
 
 
 SEARCH_HTML = """
@@ -221,3 +229,102 @@ def test_music_preview_uses_album_when_track_missing(tmp_path, monkeypatch):
     data = response.get_json()
     assert data["source"] == "apple"
     assert "Wellerman" in data["title"]
+
+
+def test_pick_apple_album_prefers_matching_release():
+    picked = pick_apple_album(
+        [
+            {
+                "wrapperType": "collection",
+                "artistName": "Daft Punk",
+                "collectionName": "Homework",
+                "collectionId": 1,
+                "trackCount": 16,
+            },
+            {
+                "wrapperType": "collection",
+                "artistName": "Daft Punk",
+                "collectionName": "Discovery",
+                "collectionId": 697194953,
+                "trackCount": 14,
+            },
+        ],
+        artist="Daft Punk",
+        album="Discovery",
+        query="Daft Punk Discovery",
+    )
+    assert picked is not None
+    assert picked["collectionId"] == 697194953
+
+
+def test_album_tracks_from_lookup_lists_all_songs_and_highlights_search():
+    collection, tracks = album_tracks_from_lookup(
+        [
+            {
+                "wrapperType": "collection",
+                "collectionName": "Discovery",
+                "artistName": "Daft Punk",
+                "collectionId": 697194953,
+            },
+            {
+                "wrapperType": "track",
+                "kind": "song",
+                "trackName": "Aerodynamic",
+                "artistName": "Daft Punk",
+                "collectionId": 697194953,
+                "trackId": 2,
+                "trackNumber": 2,
+                "discNumber": 1,
+                "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/aerodynamic.m4a",
+                "trackViewUrl": "https://music.apple.com/ch/album/aerodynamic/697194953?i=2",
+                "country": "CHE",
+            },
+            {
+                "wrapperType": "track",
+                "kind": "song",
+                "trackName": "One More Time",
+                "artistName": "Daft Punk",
+                "collectionId": 697194953,
+                "trackId": 1,
+                "trackNumber": 1,
+                "discNumber": 1,
+                "previewUrl": "https://audio-ssl.itunes.apple.com/itunes-assets/one-more-time.m4a",
+                "trackViewUrl": "https://music.apple.com/ch/album/one-more-time/697194953?i=1",
+                "country": "CHE",
+            },
+        ],
+        highlight="One More Time",
+        country="ch",
+    )
+    assert collection["collectionName"] == "Discovery"
+    assert [item["title"] for item in tracks] == ["One More Time", "Aerodynamic"]
+    assert tracks[0]["highlight"] is True
+    assert tracks[1]["highlight"] is False
+    assert tracks[0]["preview_url"].endswith("one-more-time.m4a")
+
+
+def test_music_preview_album_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    client.post("/setup", data={"username": "admin", "password": "geheim123", "display_name": "Admin"})
+    monkeypatch.setattr(
+        "app.main.find_music_preview",
+        lambda **_kwargs: {
+            "source": "apple",
+            "kind": "album",
+            "title": "Discovery",
+            "artist": "Daft Punk",
+            "album": "Discovery",
+            "selected": 0,
+            "tracks": [
+                {"number": 1, "title": "One More Time", "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/one-more-time.m4a"},
+                {"number": 2, "title": "Aerodynamic", "preview_url": "https://audio-ssl.itunes.apple.com/itunes-assets/aerodynamic.m4a"},
+            ],
+        },
+    )
+    response = client.get("/api/music/preview?artist=Daft+Punk&album=Discovery")
+    assert response.status_code == 200
+    data = response.get_json()
+    assert data["kind"] == "album"
+    assert [item["title"] for item in data["tracks"]] == ["One More Time", "Aerodynamic"]
