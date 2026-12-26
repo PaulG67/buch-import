@@ -112,10 +112,11 @@ Unter **Suche** bei Musik:
 - Füllwörter wie `von` und kleine Tippfehler im Liedtitel stören die Albumsuche nicht, wenn der Interpret mitangegeben ist
 - Format und SABnzbd-Kategorie wählen
 - Mit **Vorschau** ein passendes YouTube-Video suchen und anhören, bevor du lädst
-- Mit **Playlist** oder in den Details mit **Zu Navidrome-Playlist** nur das gewählte Lied zu einer vorhandenen Navidrome-Playlist hinzufügen oder eine neue Playlist anlegen
+- Mit **Playlist** oder in den Details mit **Zu Navidrome-Playlist** nur das gewählte Lied zu einer vorhandenen Navidrome-Playlist hinzufügen oder eine neue Playlist anlegen. Jede Playlist-Zeile ist klickbar, der Radiobutton steht direkt neben dem Namen, die gewählte Zeile ist hervorgehoben
+- Mit **Für Download merken** die Playlist für dieses Lied in der Übersicht behalten. Beim Senden an SABnzbd siehst du die gewählte Playlist im Dialog, in der Trefferliste und danach im Verlauf
 - Ein oder mehrere Titel markieren und an SABnzbd übergeben
 
-Navidrome muss in den Einstellungen mit URL, Benutzername und Passwort hinterlegt sein. Die App spricht die Subsonic-API von Navidrome an. Hinzugefügt wird immer nur das eine Lied, nie das ganze Album. Das Lied muss schon in der Navidrome-Bibliothek sein. Fehlt es dort, erscheint ein Hinweis. Nach einem Download kann dasselbe Lied später erneut zur Playlist hinzugefügt werden, sobald Navidrome es eingelesen hat. Wenn ein Suchtreffer ein Album ist, trägst du im Dialog den Liedtitel ein oder übernimmst das gesuchte Lied.
+Navidrome muss in den Einstellungen mit URL, Benutzername und Passwort hinterlegt sein. Die App spricht die Subsonic-API von Navidrome an. Hinzugefügt wird immer nur das eine Lied, nie das ganze Album. Das Lied muss schon in der Navidrome-Bibliothek sein. Fehlt es dort, erscheint ein Hinweis, die gewählte Playlist bleibt aber in der Übersicht sichtbar. Nach einem Download kann dasselbe Lied später erneut zur Playlist hinzugefügt werden, sobald Navidrome es eingelesen hat. Wenn ein Suchtreffer ein Album ist, trägst du im Dialog den Liedtitel ein oder übernimmst das gesuchte Lied. Beim Senden an SABnzbd zeigt die App, zu welcher Playlist das Lied danach gehören soll.
 
 Cover vom Indexer erscheinen sofort in der Liste. Fehlt dort ein Bild, steht zuerst **Suche…**, während die App ein Cover über die ISBN, bei Magazinen, Zeitungen und Comics über den Titel oder bei Musik über MusicBrainz und iTunes sucht. Wird eines gefunden, erscheint es danach. Sonst steht **Kein Cover**. Mit der Maus über einem Cover wird es vergrössert angezeigt. Ein Klick auf das Cover startet die Cover-Suche neu. Ein Klick auf den Titel zeigt weitere Angaben zum Buch, zur Zeitschrift, zum Comic oder zur Musik.
 

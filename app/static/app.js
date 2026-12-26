@@ -23,6 +23,7 @@ const state = {
   musicHint: "",
   historyMedia: "all",
   loading: false,
+  playlistByGuid: {},
 };
 
 const appEl = document.getElementById("app");
@@ -328,9 +329,64 @@ function knownGrabMessage(items) {
   return `Diese Titel wurden schon an SABnzbd übergeben:\n\n${lines.join("\n")}\n\nTrotzdem erneut senden?`;
 }
 
+function playlistChoice(item) {
+  if (!item || !item.guid) return null;
+  return state.playlistByGuid[item.guid] || null;
+}
+
+function rememberPlaylist(item, choice) {
+  if (!item || !item.guid || !choice || !choice.name) return;
+  state.playlistByGuid[item.guid] = { id: choice.id || "", name: choice.name };
+}
+
+function playlistTag(item) {
+  const choice = playlistChoice(item);
+  if (!choice || !choice.name) return "";
+  return `<span class="tag playlist-tag">Playlist: ${escapeHtml(choice.name)}</span>`;
+}
+
+function grabPlaylistSummary(items) {
+  if (!isMusic() || !items.length) return "";
+  const names = [...new Set(items.map((item) => (playlistChoice(item) || {}).name).filter(Boolean))];
+  if (!names.length) return navidromeReady() ? "Keine Playlist gewählt" : "";
+  return names.length === 1 ? `Playlist danach: ${names[0]}` : `Playlists danach: ${names.join(", ")}`;
+}
+
+function grabSuccessMessage(result, items) {
+  const category = result.category ? " · Kategorie " + result.category : "";
+  const playlist = grabPlaylistSummary(items);
+  return `${result.count} NZB an SABnzbd übergeben${category}${playlist ? " · " + playlist : ""}.`;
+}
+
+function itemsWithPlaylist(items) {
+  return items.map((item) => {
+    const choice = playlistChoice(item);
+    if (!choice) return item;
+    return { ...item, playlist_id: choice.id || "", playlist_name: choice.name || "" };
+  });
+}
+
+async function sendGrab(items, force = false) {
+  const payloadItems = itemsWithPlaylist(items);
+  const result = await api("/api/grab", {
+    method: "POST",
+    body: JSON.stringify({ items: payloadItems, category: activeCategory(), force }),
+  });
+  const message = grabSuccessMessage(result, items);
+  flash(message, true);
+  state.selected.clear();
+  await loadItems(false);
+  flash(message, true);
+  return result;
+}
+
 async function grabSelected(items = selectedItems()) {
   if (!items.length) {
     flash("Bitte zuerst einen Titel wählen.");
+    return;
+  }
+  if (isMusic() && navidromeReady()) {
+    await openGrabPlaylistDialog(items);
     return;
   }
   let force = false;
@@ -340,27 +396,13 @@ async function grabSelected(items = selectedItems()) {
     force = true;
   }
   try {
-    const result = await api("/api/grab", {
-      method: "POST",
-      body: JSON.stringify({ items, category: activeCategory(), force }),
-    });
-    flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
-    state.selected.clear();
-    await loadItems(false);
-    flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
+    await sendGrab(items, force);
   } catch (error) {
     if (error.status === 409 && error.data && error.data.confirm) {
       const titles = (error.data.already || []).map((item) => `• ${item.title || "Titel"}`).join("\n");
       if (window.confirm(`Diese Titel wurden schon an SABnzbd übergeben:\n\n${titles}\n\nTrotzdem erneut senden?`)) {
         try {
-          const result = await api("/api/grab", {
-            method: "POST",
-            body: JSON.stringify({ items, category: activeCategory(), force: true }),
-          });
-          flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
-          state.selected.clear();
-          await loadItems(false);
-          flash(`${result.count} NZB an SABnzbd übergeben${result.category ? " · Kategorie " + result.category : ""}.`, true);
+          await sendGrab(items, true);
           return;
         } catch (retryError) {
           flash(retryError.message);
@@ -429,7 +471,7 @@ function listActions() {
     <div class="actions">
       <button type="button" class="primary" id="grab-btn">Auswahl an SABnzbd</button>
       <button type="button" id="nzb-btn">NZB / ZIP speichern</button>
-      <span class="hint">${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}</span>
+      <span class="hint">${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}${grabPlaylistSummary(selectedItems()) ? " · " + grabPlaylistSummary(selectedItems()) : ""}</span>
     </div>
   `;
 }
@@ -701,6 +743,7 @@ function renderBookRows() {
             ${isMusic() && item.genre ? `<span class="tag">${escapeHtml(shortGenre(item.genre))}</span>` : ""}
             ${isMusic() && item.label ? `<span class="tag">${escapeHtml(item.label)}</span>` : ""}
             ${item.grabbed ? `<span class="tag">schon geladen${item.grabbed_when ? " · " + escapeHtml(formatWhen(item.grabbed_when)) : ""}</span>` : ""}
+            ${isMusic() ? playlistTag(item) : ""}
           </div>
         </div>
         <div class="book-actions">
@@ -724,7 +767,7 @@ function bindBookEvents() {
       else state.selected.delete(guid);
       row.classList.toggle("selected", box.checked);
       const hint = document.querySelector(".actions .hint");
-      if (hint) hint.textContent = `${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}`;
+      if (hint) hint.textContent = `${state.selected.size} gewählt · ${state.books.length} sichtbar${state.total ? " · " + state.total + " Treffer" : ""}${grabPlaylistSummary(selectedItems()) ? " · " + grabPlaylistSummary(selectedItems()) : ""}`;
     });
     row.querySelector(".grab-one").onclick = () => grabSelected([item]);
     row.querySelector(".nzb-one").onclick = () => downloadSelected([item]);
@@ -933,6 +976,205 @@ function navidromeReady() {
   return Boolean(state.meta && state.meta.navidrome_ok);
 }
 
+function playlistListMarkup(playlists, selectedId) {
+  if (!playlists.length) return `<p class="hint">Noch keine Playlist in Navidrome. Lege unten eine neue an.</p>`;
+  return `<div class="playlist-list" role="radiogroup" aria-label="Vorhandene Playlist">${playlists.map((entry) => {
+    const checked = Boolean(selectedId && entry.id === selectedId);
+    const count = entry.song_count ? `${entry.song_count} Lieder` : "";
+    return `
+      <label class="playlist-option${checked ? " selected" : ""}">
+        <input type="radio" name="playlist-id" value="${escapeHtml(entry.id)}" ${checked ? "checked" : ""} />
+        <span class="playlist-option-text">
+          <span class="playlist-option-name">${escapeHtml(entry.name)}</span>
+          ${count ? `<span class="playlist-option-count">${escapeHtml(count)}</span>` : ""}
+        </span>
+      </label>
+    `;
+  }).join("")}</div>`;
+}
+
+function bindPlaylistOptions(root) {
+  const sync = () => {
+    root.querySelectorAll(".playlist-option").forEach((row) => {
+      const input = row.querySelector("input[type=radio]");
+      row.classList.toggle("selected", Boolean(input && input.checked));
+    });
+    const picked = root.querySelector(".playlist-picked");
+    const choice = readPlaylistChoice(root);
+    if (picked) {
+      picked.textContent = choice && choice.name
+        ? `Gewählt: ${choice.name}`
+        : "Noch keine Playlist gewählt.";
+    }
+  };
+  root.querySelectorAll(".playlist-option").forEach((row) => {
+    row.addEventListener("click", () => {
+      const input = row.querySelector("input[type=radio]");
+      if (input) input.checked = true;
+      const newInput = root.querySelector("#playlist-new, #grab-playlist-new");
+      if (newInput) newInput.value = "";
+      sync();
+    });
+    const input = row.querySelector("input[type=radio]");
+    if (input) input.addEventListener("change", sync);
+  });
+  const newInput = root.querySelector("#playlist-new, #grab-playlist-new");
+  if (newInput) {
+    newInput.addEventListener("input", () => {
+      if (newInput.value.trim()) {
+        root.querySelectorAll("input[name=playlist-id]").forEach((input) => {
+          input.checked = false;
+        });
+      }
+      sync();
+    });
+  }
+  sync();
+}
+
+function readPlaylistChoice(root) {
+  const newField = root.querySelector("#playlist-new, #grab-playlist-new");
+  const newName = newField ? newField.value.trim() : "";
+  if (newName) return { id: "", name: newName, isNew: true };
+  const chosen = root.querySelector("input[name=playlist-id]:checked");
+  if (!chosen) return null;
+  const row = chosen.closest(".playlist-option");
+  const nameEl = row ? row.querySelector(".playlist-option-name") : null;
+  return { id: chosen.value, name: nameEl ? nameEl.textContent.trim() : "", isNew: false };
+}
+
+function closeGrabPlaylist() {
+  const modal = document.getElementById("grab-playlist-modal");
+  if (modal) modal.remove();
+}
+
+async function loadPlaylistChoices() {
+  const data = await api("/api/navidrome/playlists");
+  return data.items || [];
+}
+
+async function openGrabPlaylistDialog(items) {
+  closeBookDetails();
+  closeMusicPreview();
+  closeNavidromePlaylist();
+  closeGrabPlaylist();
+  const remembered = items.length === 1 ? playlistChoice(items[0]) : null;
+  const shared = items.length > 1 && items.every((item) => {
+    const choice = playlistChoice(item);
+    return choice && rememberedName(items) === choice.name;
+  }) ? playlistChoice(items[0]) : remembered;
+  const modal = document.createElement("div");
+  modal.id = "grab-playlist-modal";
+  modal.className = "modal";
+  modal.innerHTML = `
+    <div class="modal-card playlist-card" role="dialog" aria-modal="true" aria-labelledby="grab-playlist-title">
+      <div class="modal-head">
+        <h2 id="grab-playlist-title">An SABnzbd senden</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">Lade Playlists…</p>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  modal.addEventListener("click", (event) => {
+    if (event.target === modal) closeGrabPlaylist();
+  });
+  modal.querySelector(".modal-close").onclick = closeGrabPlaylist;
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      closeGrabPlaylist();
+      document.removeEventListener("keydown", onKey);
+    }
+  };
+  document.addEventListener("keydown", onKey);
+  let playlists = [];
+  try {
+    playlists = await loadPlaylistChoices();
+  } catch (error) {
+    if (!document.getElementById("grab-playlist-modal")) return;
+    modal.querySelector(".modal-card").innerHTML = `
+      <div class="modal-head">
+        <h2 id="grab-playlist-title">An SABnzbd senden</h2>
+        <button type="button" class="ghost modal-close">Schliessen</button>
+      </div>
+      <p class="hint">${escapeHtml(error.message)}</p>
+      <div class="actions" style="margin-top:.8rem">
+        <button type="button" class="primary" id="grab-without-playlist">Trotzdem an SABnzbd</button>
+      </div>
+    `;
+    modal.querySelector(".modal-close").onclick = closeGrabPlaylist;
+    document.getElementById("grab-without-playlist").onclick = async () => {
+      closeGrabPlaylist();
+      await finishGrab(items);
+    };
+    return;
+  }
+  if (!document.getElementById("grab-playlist-modal")) return;
+  const selectedId = shared && shared.id ? shared.id : (playlists.length === 1 ? playlists[0].id : "");
+  const titles = items.map((item) => item.track || item.contains_track || item.title || "Titel");
+  modal.querySelector(".modal-card").innerHTML = `
+    <div class="modal-head">
+      <h2 id="grab-playlist-title">An SABnzbd senden</h2>
+      <button type="button" class="ghost modal-close">Schliessen</button>
+    </div>
+    <p class="hint">Es wird nur der gewählte Titel übergeben, nicht das ganze Album. Die Playlist gilt danach für dieses Lied.</p>
+    <p class="playlist-picked">${shared && shared.name ? `Gewählt: ${escapeHtml(shared.name)}` : "Noch keine Playlist gewählt."}</p>
+    <div class="playlist-form">
+      <p class="hint">${titles.map((title) => escapeHtml(title)).join(" · ")}</p>
+      <fieldset class="playlist-choice">
+        <legend>Vorhandene Playlist</legend>
+        ${playlistListMarkup(playlists, selectedId)}
+      </fieldset>
+      <label>Neue Playlist
+        <input id="grab-playlist-new" type="text" placeholder="Name der neuen Playlist" value="${shared && !shared.id ? escapeHtml(shared.name) : ""}" />
+      </label>
+    </div>
+    <div class="actions" style="margin-top:.8rem">
+      <button type="button" class="primary" id="grab-playlist-send">An SABnzbd</button>
+    </div>
+  `;
+  modal.querySelector(".modal-close").onclick = closeGrabPlaylist;
+  bindPlaylistOptions(modal);
+  document.getElementById("grab-playlist-send").onclick = async () => {
+    const choice = readPlaylistChoice(modal);
+    if (choice) items.forEach((item) => rememberPlaylist(item, choice));
+    closeGrabPlaylist();
+    await finishGrab(items);
+  };
+}
+
+function rememberedName(items) {
+  const names = [...new Set(items.map((item) => (playlistChoice(item) || {}).name).filter(Boolean))];
+  return names.length === 1 ? names[0] : "";
+}
+
+async function finishGrab(items) {
+  let force = false;
+  const warning = knownGrabMessage(items);
+  if (warning) {
+    if (!window.confirm(warning)) return;
+    force = true;
+  }
+  try {
+    await sendGrab(items, force);
+  } catch (error) {
+    if (error.status === 409 && error.data && error.data.confirm) {
+      const titles = (error.data.already || []).map((item) => `• ${item.title || "Titel"}`).join("\n");
+      if (window.confirm(`Diese Titel wurden schon an SABnzbd übergeben:\n\n${titles}\n\nTrotzdem erneut senden?`)) {
+        try {
+          await sendGrab(items, true);
+          return;
+        } catch (retryError) {
+          flash(retryError.message);
+          return;
+        }
+      }
+      return;
+    }
+    flash(error.message);
+  }
+}
+
 async function openNavidromePlaylist(item) {
   closeBookDetails();
   closeMusicPreview();
@@ -995,12 +1237,15 @@ async function openNavidromePlaylist(item) {
   const track = chosenTrack(item);
   const artist = String(item.artist || state.musicArtist || "").trim();
   const album = String(item.album || "").trim();
+  const remembered = playlistChoice(item);
+  const selectedId = remembered && remembered.id ? remembered.id : (playlists.length === 1 ? playlists[0].id : "");
   modal.querySelector(".modal-card").innerHTML = `
     <div class="modal-head">
       <h2 id="playlist-title">Zu Navidrome-Playlist</h2>
       <button type="button" class="ghost modal-close">Schliessen</button>
     </div>
     <p class="hint">Es wird nur dieses Lied hinzugefügt, nicht das ganze Album. Das Lied muss schon in der Navidrome-Bibliothek sein.</p>
+    <p class="playlist-picked">${remembered && remembered.name ? `Gewählt: ${escapeHtml(remembered.name)}` : "Noch keine Playlist gewählt."}</p>
     <div class="playlist-form">
       <label>Lied
         <input id="playlist-track" type="text" value="${escapeHtml(track)}" placeholder="Titel des Liedes" />
@@ -1011,35 +1256,43 @@ async function openNavidromePlaylist(item) {
       ${album ? `<p class="hint">Album: ${escapeHtml(album)}</p>` : ""}
       <fieldset class="playlist-choice">
         <legend>Vorhandene Playlist</legend>
-        ${playlists.length ? `<div class="playlist-list">${playlists.map((entry, index) => `
-          <label class="checkline">
-            <input type="radio" name="playlist-id" value="${escapeHtml(entry.id)}" ${index === 0 && playlists.length === 1 ? "checked" : ""} />
-            <span>${escapeHtml(entry.name)}${entry.song_count ? ` · ${entry.song_count} Lieder` : ""}</span>
-          </label>
-        `).join("")}</div>` : `<p class="hint">Noch keine Playlist in Navidrome. Lege unten eine neue an.</p>`}
+        ${playlistListMarkup(playlists, selectedId)}
       </fieldset>
       <label>Neue Playlist
-        <input id="playlist-new" type="text" placeholder="Name der neuen Playlist" />
+        <input id="playlist-new" type="text" placeholder="Name der neuen Playlist" value="${remembered && !remembered.id ? escapeHtml(remembered.name) : ""}" />
       </label>
     </div>
     <div class="actions" style="margin-top:.8rem">
+      <button type="button" id="playlist-keep">Für Download merken</button>
       <button type="button" class="primary" id="playlist-add">Hinzufügen</button>
     </div>
   `;
   modal.querySelector(".modal-close").onclick = closeNavidromePlaylist;
+  bindPlaylistOptions(modal);
+  document.getElementById("playlist-keep").onclick = () => {
+    const choice = readPlaylistChoice(modal);
+    if (!choice) {
+      flash("Bitte eine Playlist wählen oder einen neuen Namen eingeben.");
+      return;
+    }
+    rememberPlaylist(item, choice);
+    closeNavidromePlaylist();
+    render();
+    flash(`Playlist «${choice.name}» ist für dieses Lied gemerkt.`, true);
+  };
   document.getElementById("playlist-add").onclick = async () => {
     const song = document.getElementById("playlist-track").value.trim();
     const songArtist = document.getElementById("playlist-artist").value.trim();
-    const newName = document.getElementById("playlist-new").value.trim();
-    const chosen = modal.querySelector("input[name=playlist-id]:checked");
+    const choice = readPlaylistChoice(modal);
     if (!song) {
       flash("Bitte den Liedtitel angeben. Es wird nur ein einzelnes Lied hinzugefügt, nicht das ganze Album.");
       return;
     }
-    if (!newName && !chosen) {
+    if (!choice) {
       flash("Bitte eine Playlist wählen oder einen neuen Namen eingeben.");
       return;
     }
+    rememberPlaylist(item, choice);
     try {
       const result = await api("/api/navidrome/playlist", {
         method: "POST",
@@ -1047,16 +1300,18 @@ async function openNavidromePlaylist(item) {
           track: song,
           artist: songArtist,
           album,
-          playlist_id: newName ? "" : (chosen ? chosen.value : ""),
-          playlist_name: newName,
+          playlist_id: choice.isNew ? "" : choice.id,
+          playlist_name: choice.isNew ? choice.name : "",
         }),
       });
       closeNavidromePlaylist();
+      render();
       const songLabel = (result.song && result.song.title) || song;
-      const listLabel = result.playlist_name || newName || "Playlist";
+      const listLabel = result.playlist_name || choice.name || "Playlist";
       flash(`«${songLabel}» ist jetzt in «${listLabel}».`, true);
     } catch (error) {
-      flash(error.message);
+      render();
+      flash(`${error.message} Die Playlist «${choice.name}» bleibt für den Download gemerkt.`);
     }
   };
 }
@@ -1753,7 +2008,7 @@ async function renderHistory() {
         ${items.length ? `
         <div class="table-wrap">
           <table class="history-table">
-            <thead><tr><th>Zeit</th><th>Bereich</th><th>Titel</th><th>Interpret / Autor</th><th>Album / ISBN</th><th>Kategorie</th></tr></thead>
+            <thead><tr><th>Zeit</th><th>Bereich</th><th>Titel</th><th>Interpret / Autor</th><th>Album / ISBN</th><th>Playlist</th><th>Kategorie</th></tr></thead>
             <tbody>
               ${items.map((item) => {
                 const music = item.media === "music";
@@ -1763,6 +2018,7 @@ async function renderHistory() {
                   <td>${escapeHtml(music ? (item.album || item.title || "") : (item.booktitle || item.title || ""))}</td>
                   <td>${escapeHtml(music ? (item.artist || item.author || "") : (item.author || ""))}</td>
                   <td>${escapeHtml(music ? (item.album || "") : (item.isbn || ""))}</td>
+                  <td>${escapeHtml(music ? (item.playlist_name || "") : "")}</td>
                   <td>${escapeHtml(item.category || "")}</td>
                 </tr>`;
               }).join("")}

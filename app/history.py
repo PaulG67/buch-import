@@ -116,6 +116,8 @@ def _compact(entry: dict[str, Any]) -> dict[str, Any]:
         "media": "music" if str(entry.get("media") or "") == "music" else "book",
         "artist": str(entry.get("artist") or ""),
         "album": str(entry.get("album") or ""),
+        "playlist_id": str(entry.get("playlist_id") or ""),
+        "playlist_name": str(entry.get("playlist_name") or ""),
     }
 
 

@@ -52,6 +52,23 @@ def test_known_match_by_isbn_and_title(tmp_path, monkeypatch):
     marked = mark_known({"guid": "new-guid", "isbn": "9783866801929", "title": "Neu"})
     assert marked["grabbed"] is True
     assert already_known([{"guid": "new-guid", "isbn": "9783866801929"}])
+    add_history(
+        [
+            {
+                "guid": "music-playlist",
+                "title": "One More Time",
+                "artist": "Daft Punk",
+                "album": "Discovery",
+                "media": "music",
+                "playlist_id": "pl-2015",
+                "playlist_name": "2015",
+                "when": "2026-12-26T12:00:00+00:00",
+            }
+        ]
+    )
+    stored = load_history()[0]
+    assert stored["playlist_name"] == "2015"
+    assert stored["playlist_id"] == "pl-2015"
 
 
 def test_grab_warns_before_repeat(tmp_path, monkeypatch):

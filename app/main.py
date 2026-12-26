@@ -851,6 +851,8 @@ def create_app() -> Flask:
                     "media": "music" if item.get("media") == "music" else "book",
                     "artist": item.get("artist") or item.get("author") or "",
                     "album": item.get("album") or item.get("booktitle") or "",
+                    "playlist_id": str(item.get("playlist_id") or payload.get("playlist_id") or ""),
+                    "playlist_name": str(item.get("playlist_name") or payload.get("playlist_name") or ""),
                 }
                 for item in items
             ]

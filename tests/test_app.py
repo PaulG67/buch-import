@@ -453,7 +453,7 @@ def test_navidrome_settings_hide_password(tmp_path, monkeypatch):
     assert meta["settings"]["navidrome_password"] == ""
     health = client.get("/health").get_json()
     assert health["navidrome"] is True
-    assert health["version"] == "1.4.7"
+    assert health["version"] == "1.4.8"
 
 
 def test_navidrome_playlist_adds_only_chosen_song(tmp_path, monkeypatch):
@@ -549,3 +549,54 @@ def test_navidrome_missing_song_returns_german_error(tmp_path, monkeypatch):
     error = response.get_json()["error"]
     assert "nicht vorhanden" in error
     assert "Album" not in error or "Lied" in error
+
+
+def test_playlist_ui_keeps_choice_visible(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    css = client.get("/static/styles.css").get_data(as_text=True)
+    js = client.get("/static/app.js").get_data(as_text=True)
+    assert ".playlist-option" in css
+    assert "playlist-option-name" in css
+    assert ".playlist-option.selected" in css
+    assert "playlist-option" in js
+    assert "playlist-option-name" in js
+    assert "playlist-option-count" in js
+    assert "Für Download merken" in js
+    assert "An SABnzbd senden" in js
+    assert "Playlist danach:" in js
+    assert "playlist-tag" in js
+    assert 'class="checkline"' not in js.split("playlist-list")[1][:800]
+
+
+def test_grab_stores_chosen_playlist(tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    app = create_app()
+    client = app.test_client()
+    _setup_admin(client)
+    monkeypatch.setattr("app.main.download_nzb", lambda _url, _key: (b"<nzb />", "song.nzb"))
+    monkeypatch.setattr("app.main.add_nzbs", lambda *_args, **_kwargs: {"nzo_ids": ["nzo-1"]})
+    grabbed = client.post(
+        "/api/grab",
+        json={
+            "items": [
+                {
+                    "guid": "music-1",
+                    "title": "Daft Punk - Discovery",
+                    "artist": "Daft Punk",
+                    "album": "Discovery",
+                    "media": "music",
+                    "nzb_url": "http://example/song.nzb",
+                    "playlist_id": "pl-2015",
+                    "playlist_name": "2015",
+                }
+            ]
+        },
+    )
+    assert grabbed.status_code == 200
+    history = client.get("/api/history").get_json()["items"]
+    assert history[0]["playlist_name"] == "2015"
+    assert history[0]["playlist_id"] == "pl-2015"
+    assert history[0]["album"] == "Discovery"
